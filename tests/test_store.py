@@ -1,5 +1,7 @@
+import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -142,3 +144,83 @@ class StoreTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=4) as workers:
             self.assertEqual(sum(workers.map(add, range(16))), 12)
         self.assertEqual(len(self.db.memories()), 12)
+
+    def test_settings_upgrade_preserves_older_data(self):
+        previous = self.path.with_name("previous.db")
+        with closing(sqlite3.connect(previous)) as db:
+            db.executescript("""
+                CREATE TABLE memories (id TEXT PRIMARY KEY, content TEXT NOT NULL UNIQUE);
+                INSERT INTO memories VALUES ('m1', '내 별명은 달');
+                CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL);
+                INSERT INTO chats VALUES ('c1', '기존 대화', '2026-01-01T00:00:00+00:00');
+            """)
+        upgraded = Store(previous)
+        defaults = dict(tone="warm", length="normal", instructions="", memory_mode="ask", use_memories=True)
+        self.assertEqual(upgraded.settings(), defaults)
+        updated = dict(defaults, instructions="표로 정리해 줘.\n한글로 작성해 줘.", use_memories=False)
+        self.assertEqual(upgraded.save_settings(updated), updated)
+        reopened = Store(previous)
+        self.assertEqual(reopened.settings(), updated)
+        self.assertEqual(reopened.memories(), [{"id": "m1", "content": "내 별명은 달"}])
+        self.assertEqual(reopened.chat("c1")["title"], "기존 대화")
+        self.assertEqual(self.db.settings(), defaults)
+        reopened.save_settings(defaults)
+        self.assertEqual(upgraded.settings(), defaults)
+
+    def test_invalid_settings_leave_previous_values_intact(self):
+        saved = dict(self.db.settings(), instructions="지" * 600)
+        self.db.save_settings(saved)
+        for bad in [
+            {}, dict(saved, extra=True), dict(saved, tone=""), dict(saved, use_memories=1),
+            dict(saved, length=None), dict(saved, instructions="x" * 601),
+            dict(saved, instructions="\x00"), dict(saved, instructions="\udfff"),
+        ]:
+            with self.assertRaises(ValueError):
+                self.db.save_settings(bad)
+        self.assertEqual(Store(self.path).settings(), saved)
+
+    def test_edit_and_learn_validations_at_quota(self):
+        item = self.db.add_memory("처음")
+        key = item["id"]
+        for i in range(11):
+            self.db.add_memory(f"기억 {i}")
+        with self.assertRaises(KeyError):
+            self.db.update_memory("missing", "다른 내용")
+        with self.assertRaises(ValueError):
+            self.db.update_memory(key, " 기억 0 ")
+        for value in [" ", "가" * 301, "텍스트\x00"]:
+            with self.assertRaises(ValueError):
+                self.db.update_memory(key, value)
+            with self.assertRaises(ValueError):
+                self.db.learn_memory(value, None, auto=True)
+        self.assertIn(item, self.db.memories())
+        modified = dict(id=key, content="내 별명은 달")
+        self.assertEqual(self.db.update_memory(key, " 내 별명은 달 "), modified)
+        self.assertEqual(self.db.update_memory(key, "내 별명은 달"), modified)
+        self.assertIsNone(self.db.learn_memory("내 별명은 달", "내 별명은 ", auto=True))
+        for auto in [False, True]:
+            self.assertEqual(self.db.learn_memory("내 별명은 해", "내 별명은 ", auto=auto),
+                             dict(status="conflict", content="내 별명은 해"))
+            self.assertEqual(self.db.learn_memory("새 정보", None, auto=auto),
+                             dict(status="full", content="새 정보"))
+        self.assertIn(modified, Store(self.path).memories())
+        self.assertEqual(len(self.db.memories()), 12)
+
+    def test_learning_suggestion_duplicate_and_concurrent_slot(self):
+        slot = "내 별명은 "
+        first = slot + "해"
+        self.assertEqual(self.db.learn_memory(first, slot, auto=False), dict(status="suggest", content=first))
+        self.assertEqual(self.db.memories(), [])
+
+        def learn(i):
+            return self.db.learn_memory(slot + str(i), slot, auto=True)
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(learn, range(8)))
+        self.assertCountEqual([r["status"] for r in results], ["saved"] + ["conflict"] * 7)
+        winner = next(r for r in results if r["status"] == "saved")
+        saved = dict(id=winner["id"], content=winner["content"])
+        self.assertEqual(self.db.memories(), [saved])
+        self.assertIsNone(self.db.learn_memory(winner["content"], slot, auto=False))
+        self.db.delete_memory(saved["id"])
+        self.assertEqual(self.db.learn_memory(first, slot, auto=True)["status"], "saved")

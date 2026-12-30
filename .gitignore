@@ -6,6 +6,12 @@ __pycache__/
 .env
 .env.*
 runtime/
+workspace/
+.train-venv/
+*.jsonl
+*.blend*
+*.wav
+*.webm
 web/Pretendard.woff2
 data/
 *.sqlite*

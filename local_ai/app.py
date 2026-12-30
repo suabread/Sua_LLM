@@ -4,18 +4,24 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
+import os
 from pathlib import Path
 import re
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .agent import agent_router
 from .assistant import prepare
 from .engine import Engine, ModelError
+from .media import media_router
+from .memory import candidate
 from .store import Store
+from .training import AdapterEngine, training_router
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +41,40 @@ class Question(Input):
 
 class Memory(Input):
     content: str = Field(min_length=1, max_length=300)
+
+
+class Settings(Input):
+    tone: Literal["warm", "clear", "casual"]
+    length: Literal["short", "normal", "long"]
+    instructions: str = Field(max_length=600)
+    memory_mode: Literal["ask", "auto", "off"]
+    use_memories: StrictBool
+
+
+def learn(store, message, mode):
+    """A completed answer remains valid if the optional memory write fails."""
+    if mode == "off":
+        return {}
+    try:
+        fact = candidate(message)
+        if not fact or mode != store.settings()["memory_mode"]:
+            return {}
+        result = store.learn_memory(*fact, auto=mode == "auto")
+        return {"memory": result} if result else {}
+    except Exception as error:
+        LOG.warning("기억 처리 실패 (%s)", type(error).__name__)
+        return {"memory": {"status": "failed", "content": ""}}
+
+
+def needs_documents(text):
+    # A short personal introduction or direct recall question should not trigger
+    # unrelated document citations. Mixed questions can still use the library.
+    if candidate(text):
+        return False
+    return not re.fullmatch(
+        r"(?:내|제)\s*(?:별명|닉네임|이름)(?:은|이|을)?\s*(?:뭐야|뭔가요|뭐예요|알려\s*줘|기억해)\s*[?.!]*",
+        text,
+    )
 
 
 class Document(Input):
@@ -59,6 +99,9 @@ def event(kind, **data):
 def create_app(store=None, engine=None):
     store = store or load_store(ROOT / "data" / "sua.sqlite3")
     engine = engine or Engine(RUNTIME)
+    planner = engine
+    if isinstance(engine, Engine) and (path := os.getenv("SUA_ADAPTER")):
+        engine = AdapterEngine(RUNTIME, Path(path))
     generating = asyncio.Lock()
 
     @asynccontextmanager
@@ -67,8 +110,13 @@ def create_app(store=None, engine=None):
             yield
         finally:
             await engine.close()
+            if planner is not engine:
+                await planner.close()
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
+    app.include_router(agent_router(store, planner, generating))
+    app.include_router(media_router())
+    app.include_router(training_router(store))
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -78,18 +126,19 @@ def create_app(store=None, engine=None):
                 or (origin and origin != "http://" + host)
                 or request.headers.get("sec-fetch-site") == "cross-site"):
             return JSONResponse({"detail": "로컬 앱에서만 접근할 수 있습니다."}, 403)
-        if request.method == "POST":
+        if request.method in ("POST", "PUT"):
             if request.headers.get("content-type", "").split(";")[0] != "application/json":
                 return JSONResponse({"detail": "JSON 요청이 필요합니다."}, 415)
             length = request.headers.get("content-length", "")
-            if not length.isdigit() or len(length) > 8 or int(length) > 2_000_000:
+            limit = 12_000_000 if request.url.path in ("/api/vision", "/api/transcribe") else 2_000_000
+            if not length.isdigit() or len(length) > 8 or int(length) > limit:
                 return JSONResponse({"detail": "요청 크기를 확인해 주세요."}, 413)
         response = await call_next(request)
         response.headers.update({
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                                       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+                                       "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         })
         return response
 
@@ -113,16 +162,25 @@ def create_app(store=None, engine=None):
 
     @app.get("/api/status")
     async def status():
-        return dict(app="Sua_LLM", model=engine.name, ready=engine.ready, device=engine.device,
+        return dict(app="Sua_LLM", version="1.0.0", model=engine.name, ready=engine.ready, device=engine.device,
                     embedding=store.embed is not None,
                     detail="로컬 모델 준비 완료" if engine.ready else "setup.cmd를 실행해 주세요.")
 
     app.get("/api/chats")(store.chats)
+    app.get("/api/settings")(store.settings)
     app.get("/api/chats/{chat_id}")(store.chat)
     app.get("/api/memories")(store.memories)
     app.get("/api/documents")(store.documents)
     app.delete("/api/memories/{item_id}")(store.delete_memory)
     app.delete("/api/documents/{doc_id}")(store.delete_document)
+
+    @app.put("/api/settings")
+    async def save_settings(value: Settings):
+        return store.save_settings(value.model_dump())
+
+    @app.put("/api/memories/{item_id}")
+    def update_memory(item_id: str, item: Memory):
+        return store.update_memory(item_id, item.content)
 
     @app.delete("/api/chats/{chat_id}")
     async def delete_chat(chat_id: str):
@@ -147,16 +205,18 @@ def create_app(store=None, engine=None):
         if "\x00" in item.message:
             raise HTTPException(400, "메시지에 잘못된 문자가 있습니다.")
         history = store.chat(item.chat_id)["messages"] if item.chat_id else []
+        settings = store.settings()
         await generating.acquire()
 
         async def reply():
             chat_id, sources, output = None, [], []
             try:
                 matches = []
-                if item.use_docs and store.documents():
+                if item.use_docs and needs_documents(item.message) and store.documents():
                     matches = await asyncio.to_thread(store.search, item.message)
                 await engine.ensure()
-                messages, sources = await prepare(engine, item.message, history, store.memories(), matches)
+                memories = store.memories() if settings["use_memories"] else []
+                messages, sources = await prepare(engine, item.message, history, memories, matches, settings)
                 if await request.is_disconnected():
                     return
                 chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40])["id"]
@@ -171,7 +231,7 @@ def create_app(store=None, engine=None):
                     raise ModelError("빈 답변을 받았습니다. 질문을 바꾸어 다시 시도해 주세요.")
                 store.add_message(chat_id, "assistant", "".join(output), sources)
                 chat_id = None
-                yield event("done")
+                yield event("done", **learn(store, item.message, settings["memory_mode"]))
             except Exception as error:
                 LOG.warning("응답 실패 (%s)", type(error).__name__)
                 detail = str(error) if isinstance(error, ModelError) else "로컬 모델 응답에 실패했습니다. 다시 시도해 주세요."

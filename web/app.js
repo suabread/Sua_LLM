@@ -38,7 +38,7 @@ async function request(path, method = "GET", data, signal) {
     response = await fetch("/api/" + path, {
       method, signal, cache: "no-store",
       headers: data ? {"Content-Type": "application/json"} : {},
-      body: JSON.stringify(data)
+      body: method === "GET" || data == null ? undefined : JSON.stringify(data)
     });
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -49,7 +49,8 @@ async function request(path, method = "GET", data, signal) {
     throw new Error(typeof detail === "string" ? detail : "요청에 실패했어요. (" + response.status + ")");
   }
   if (path === "chat") return response;
-  if (method !== "DELETE") return response.json();
+  if (path === "speak") return response.blob();
+  if (method !== "DELETE" && response.status !== 204) return response.json();
 }
 
 let toastTimer;
@@ -85,6 +86,7 @@ async function refreshStatus() {
   $("model-state").textContent = s.ready ? "사용 가능" : "확인 필요";
   $("model-state").classList.toggle("ready", s.ready);
   $("specs").replaceChildren(
+    el("dt", "", "수아 버전"), el("dd", "", s.version || "확인 중"),
     el("dt", "", "모델"), el("dd", "", s.model),
     el("dt", "", "실행 장치"), el("dd", "", s.device || "확인 중"),
     el("dt", "", "문서 검색"), el("dd", "", s.embedding ? "의미 + 키워드" : "키워드")
@@ -105,6 +107,81 @@ mobile.onchange = () => sidebar(!mobile.matches);
 $("model-info").onclick = () => { $("info").showModal(); refreshStatus(); };
 $("refresh").onclick = refreshStatus;
 document.querySelectorAll(".dismiss").forEach(b => b.onclick = () => b.closest("dialog").close());
+
+const settings = $("settings"), settingsForm = $("settings-form");
+const hints = {
+  ask: "수아가 기억할 내용을 제안하면 직접 확인한 뒤 저장할 수 있어요.",
+  auto: "내가 말한 취향과 ‘기억해 줘’라고 요청한 내용 중 일부를 바로 저장해요. 저장 직후 취소할 수 있어요.",
+  off: "대화에서 기억을 찾지 않아요. ‘내 기억’에서 직접 추가할 수 있어요."
+};
+function errorText(id, text = "") {
+  $(id).textContent = text;
+  $(id).hidden = !text;
+}
+function settingsBusy(busy) {
+  $("settings-fields").disabled = $("reset-settings").disabled = $("save-settings").disabled = busy;
+}
+function describeSettings() {
+  $("instruction-count").textContent = $("instructions").value.length + " / 600자";
+  $("memory-hint").textContent = hints[settingsForm.elements.namedItem("memory_mode").value];
+}
+settingsForm.oninput = describeSettings;
+let settingsVisit = 0;
+$("open-settings").onclick = async () => {
+  const visit = ++settingsVisit;
+  settingsBusy(true);
+  settingsForm.reset();
+  describeSettings();
+  errorText("settings-error");
+  $("settings-status").textContent = "설정을 불러오고 있어요.";
+  settings.showModal();
+  settings.scrollTop = 0;
+  try {
+    const values = await request("settings");
+    if (visit !== settingsVisit) return;
+    for (const name of ["tone", "length", "memory_mode"]) {
+      settingsForm.elements.namedItem(name).value = values[name];
+    }
+    $("instructions").value = values.instructions;
+    $("use-memories").checked = values.use_memories;
+    describeSettings();
+    settingsBusy(false);
+  } catch (error) {
+    if (visit === settingsVisit) errorText("settings-error", error.message + " 설정을 다시 열어 주세요.");
+  } finally {
+    if (visit === settingsVisit) $("settings-status").textContent = "";
+  }
+};
+$("reset-settings").onclick = () => {
+  settingsForm.reset();
+  describeSettings();
+  errorText("settings-error");
+  $("settings-status").textContent = "저장하면 기본값을 적용해요.";
+};
+settingsForm.onsubmit = async event => {
+  event.preventDefault();
+  if ($("settings-fields").disabled) return;
+  const visit = settingsVisit;
+  const data = Object.fromEntries(new FormData(settingsForm));
+  data.instructions = $("instructions").value.trim();
+  data.use_memories = $("use-memories").checked;
+  settingsBusy(true);
+  $("settings-status").textContent = "저장 중…";
+  errorText("settings-error");
+  try {
+    await request("settings", "PUT", data);
+    if (visit !== settingsVisit) return;
+    settings.close();
+    toast("다음 메시지부터 설정을 적용해요.");
+  } catch (error) {
+    if (visit === settingsVisit) errorText("settings-error", error.message);
+  } finally {
+    if (visit === settingsVisit) {
+      settingsBusy(false);
+      $("settings-status").textContent = "";
+    }
+  }
+};
 
 // Only the few supported formatting constructs become elements. Model and file text
 // never passes through an HTML parser.
@@ -149,7 +226,7 @@ function makeReply() {
       waiting.remove();
       answer.append(text);
     },
-    finish(text, sources = []) {
+    finish(text, sources = [], memory, pair) {
       answer.classList.remove("pending");
       answer.replaceChildren();
       text.split(/\x60{3}/).forEach((part, index) => {
@@ -172,7 +249,13 @@ function makeReply() {
         }
         reply.append(details);
       }
-      if (text) reply.append(copyButton(text));
+      if (text) {
+        const actions = el("div", "reply-actions");
+        actions.append(copyButton(text));
+        features.addActions(actions, text, pair);
+        reply.append(actions);
+      }
+      if (memory) showMemoryCard(reply, memory);
     }
   };
 }
@@ -198,11 +281,16 @@ function showChat(id, title) {
 }
 
 function busy() {
+  if (state.voiceBusy) {
+    toast("음성 입력을 마친 후 이동해 주세요.");
+    return true;
+  }
   if (state.request) toast("응답 생성을 중지한 후 이동해 주세요.");
   return Boolean(state.request || state.loading);
 }
 function newChat() {
   if (busy()) return;
+  features.stopSpeech();
   state.current = null;
   $("messages").replaceChildren();
   $("workspace").classList.add("welcome");
@@ -225,10 +313,16 @@ async function openChat(id) {
   resizeInput();
   try {
     const chat = await request("chats/" + id);
+    features.stopSpeech();
     $("messages").replaceChildren();
-    for (const m of chat.messages) {
+    for (const [index, m] of chat.messages.entries()) {
       if (m.role === "user") userMessage(m.content);
-      else makeReply().finish(m.content, m.sources);
+      else {
+        const previous = chat.messages[index - 1];
+        const pair = previous?.role === "user" ?
+          {chat_id:chat.id, index, question:previous.content} : null;
+        makeReply().finish(m.content, m.sources, null, pair);
+      }
     }
     notice();
     showChat(id, chat.title);
@@ -242,12 +336,23 @@ function renderChats() {
   const filter = $("search-box").value.toLowerCase().trim();
   const list = $("history");
   list.replaceChildren();
+  const today = new Date();
+  const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  let previous = "";
   for (const chat of state.chats) {
     if (!chat.title.toLowerCase().includes(filter)) continue;
+    const stamp = new Date(chat.updated_at);
+    const age = (day(today) - day(stamp)) / 86400000;
+    const label = age <= 0 ? "오늘" : age === 1 ? "어제" : age < 7 ? "지난 7일" :
+      stamp.toLocaleDateString("ko-KR", {year:"numeric", month:"long"});
+    if (state.chats.length > 3 && label !== previous) {
+      list.append(el("h3", "history-date", label));
+      previous = label;
+    }
     const row = el("div", "row");
     const button = el("button", "open-chat");
     button.append(el("span", "", chat.title));
-    button.title = chat.title;
+    button.title = chat.title + "\n" + stamp.toLocaleString("ko-KR");
     button.onclick = () => openChat(chat.id);
     if (chat.id === state.current) {
       row.classList.add("selected");
@@ -277,6 +382,11 @@ async function refresh(kind) {
   state[kind] = data;
   if (kind === "chats") renderChats();
   else {
+    if (kind === "memories") {
+      const saved = $("messages").querySelector('.memory-card[data-status="saved"]');
+      if (saved?.dataset.id && !data.some(item => item.id === saved.dataset.id &&
+          item.content === saved.querySelector(".memory-value")?.textContent)) saved.remove();
+    }
     $(kind === "documents" ? "document-count" : "memory-count").textContent = state[kind].length;
     if ($("library").open && kind === activeKind) renderLibrary();
   }
@@ -305,7 +415,7 @@ function resizeInput() {
   input.style.height = input.scrollHeight + "px";
   $("counter").textContent = input.value.length + "/4000";
   $("counter").hidden = input.value.length < 3300;
-  send.disabled = state.loading || (!state.request && !input.value.trim());
+  send.disabled = state.loading || state.voiceBusy || (!state.request && !input.value.trim());
 }
 function setRequest(controller) {
   state.request = controller;
@@ -319,11 +429,12 @@ async function submit(event) {
   event.preventDefault();
   if (state.request) return state.request.abort();
   const message = input.value.trim();
-  if (!message || state.loading) return;
+  if (!message || state.loading || state.voiceBusy) return;
+  features.stopSpeech();
   const controller = new AbortController();
   const data = {chat_id:state.current, message, use_docs:$("use-docs").getAttribute("aria-pressed") === "true"};
   const originalTitle = $("chat-title").textContent;
-  let text = "", sources = [], started = false, complete = false;
+  let text = "", sources = [], started = false, complete = false, memory;
   const before = $("messages").childElementCount;
   input.value = "";
   notice();
@@ -339,6 +450,7 @@ async function submit(event) {
       if (event.type === "error") throw new Error(event.detail);
       if (event.type === "start") {
         started = true;
+        $("messages").querySelector(".memory-card")?.remove();
         state.current = event.chat_id;
         sources = event.sources;
         refresh("chats").catch(error => notice(error.message));
@@ -349,7 +461,10 @@ async function submit(event) {
         reply.append(event.text);
         if (following) jump();
       }
-      if (event.type === "done") complete = true;
+      if (event.type === "done") {
+        complete = true;
+        memory = event.memory;
+      }
     }
     if (!complete) throw new Error("응답 연결이 종료됐어요.");
   } catch (error) {
@@ -369,7 +484,10 @@ async function submit(event) {
   } finally {
     clearTimeout(startupTimer);
     const following = atBottom();
-    if (started) reply.finish(text, sources);
+    if (started) {
+      const pair = complete ? {chat_id:state.current, index:before + 1, question:message} : null;
+      reply.finish(text, sources, memory, pair);
+    }
     setRequest(null);
     if (following) jump();
     refresh("chats").catch(error => notice(error.message));
@@ -395,6 +513,113 @@ $("use-docs").onclick = () => {
   button.setAttribute("aria-pressed", String(enabled));
   toast(enabled ? "보관함에서 관련 문서를 찾아요." : "보관함에서 문서를 검색하지 않아요.");
 };
+
+function showMemoryCard(reply, memory) {
+  const titles = {
+    suggest: "이 내용을 기억할까요?",
+    saved: "내 기억에 저장했어요.",
+    full: "기억이 가득 차서 저장하지 못했어요.",
+    conflict: "기존 기억과 달라서 저장하지 않았어요.",
+    failed: "기억을 저장하지 못했어요."
+  };
+  if (!Object.hasOwn(titles, memory.status) || !reply.isConnected) return;
+  const card = el("section", "memory-card");
+  card.dataset.status = memory.status;
+  const heading = el("div", "memory-head");
+  const close = iconButton("close", "기억 안내 닫기", () => card.remove());
+  close.classList.add("dismiss-memory");
+  heading.append(icon("memory"), el("strong", "", titles[memory.status]), close);
+  const actions = el("div", "memory-actions");
+  const error = el("div", "error");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  card.append(heading);
+  const manage = el("button", "manage-memory", "기억 관리");
+  manage.onclick = () => openLibrary("memories");
+  actions.append(manage);
+
+  function action(cls, label, handler) {
+    const button = el("button", cls, label);
+    button.onclick = async () => {
+      error.hidden = true;
+      button.disabled = close.disabled = manage.disabled = true;
+      try {
+        await handler();
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
+      } finally {
+        button.disabled = close.disabled = manage.disabled = false;
+      }
+    };
+    actions.append(button);
+  }
+
+  if (memory.status === "suggest") {
+    const candidate = el("textarea", "memory-candidate");
+    candidate.value = memory.content;
+    candidate.maxLength = 300;
+    candidate.rows = 2;
+    candidate.setAttribute("aria-label", "저장할 기억 수정");
+    card.append(candidate);
+    action("primary accept-memory", "기억 저장", async () => {
+      const content = candidate.value.trim();
+      if (!content) throw new Error("기억할 내용을 입력해 주세요.");
+      candidate.readOnly = true;
+      try {
+        const saved = await request("memories", "POST", {content});
+        if (card.isConnected) {
+          card.remove();
+          showMemoryCard(reply, {status:"saved", ...saved});
+        } else await refresh("memories");
+      } finally { candidate.readOnly = false; }
+    });
+  } else {
+    if (memory.content) card.append(el("div", "memory-value", memory.content));
+    if (memory.status === "saved") {
+      card.dataset.id = memory.id || "";
+      if (memory.id && memory.content) {
+        action("undo-memory", "저장 취소", async () => {
+          // A memory may have been edited or deleted since this message arrived.
+          const latest = await request("memories");
+          if (latest.some(item => item.id === memory.id && item.content === memory.content)) {
+            await request("memories/" + memory.id, "DELETE");
+            toast("기억 저장을 취소했어요.");
+          } else toast("이미 수정하거나 삭제한 기억이에요.");
+          card.remove();
+          await refresh("memories");
+        });
+      }
+      refresh("memories").catch(e => notice(e.message));
+    }
+  }
+  card.append(error, actions);
+  reply.append(card);
+}
+
+function editMemory(item) {
+  const dialog = $("edit-memory"), text = $("edit-content");
+  text.value = item.content;
+  text.oninput = () => $("edit-count").textContent = text.value.length + " / 300자";
+  text.oninput();
+  errorText("edit-error");
+  dialog.showModal();
+  text.focus();
+  $("edit-form").onsubmit = async event => {
+    event.preventDefault();
+    const content = text.value.trim();
+    if (!content) return errorText("edit-error", "기억할 내용을 입력해 주세요.");
+    $("save-edit").disabled = text.readOnly = true;
+    try {
+      await request("memories/" + item.id, "PUT", {content});
+      dialog.close();
+      await refresh("memories");
+    } catch (error) {
+      if (dialog.open) errorText("edit-error", error.message);
+      else libraryError(error.message);
+    } finally { $("save-edit").disabled = text.readOnly = false; }
+  };
+}
 
 let activeKind;
 const library = $("library"), field = $("content"), file = $("file");
@@ -450,7 +675,13 @@ function renderLibrary() {
     const row = el("div", "item");
     const label = el("span", "", docs ? item.name : item.content);
     if (docs) label.append(el("small", "", "검색 단락 " + item.chunks + "개"));
-    row.append(icon(docs ? "document" : "memory"), label, removeButton(activeKind, item));
+    row.append(icon(docs ? "document" : "memory"), label);
+    if (!docs) {
+      const edit = iconButton("pen", "기억 수정", () => editMemory(item));
+      edit.classList.add("edit-memory");
+      row.append(edit);
+    }
+    row.append(removeButton(activeKind, item));
     list.append(row);
   }
   if (!list.childElementCount) list.append(el("p", "empty", docs ? "보관함이 비어 있어요." : "저장된 기억이 없어요."));
@@ -462,7 +693,7 @@ function openLibrary(kind) {
   $("library-title").textContent = docs ? "문서 보관함" : "내 기억";
   $("library-description").textContent = docs
     ? "파일을 열거나 내용을 붙여 넣으세요. 문서 참조를 켜면 저장한 문서에서 관련 내용을 찾아요. 최대 128개까지 저장할 수 있어요."
-    : "모든 대화에서 참고할 취향이나 정보를 최대 12개까지 저장할 수 있어요.";
+    : "취향이나 정보를 최대 12개까지 저장할 수 있어요. 답변에 기억을 활용할지는 수아 설정에서 선택하세요.";
   $("file-options").hidden = !docs;
   $("doc-name").required = docs;
   $("add-item").reset();

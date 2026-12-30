@@ -20,17 +20,19 @@ class Engine:
     context = 8192
     max_reply = 1536
 
-    def __init__(self, runtime: Path):
+    def __init__(self, runtime: Path, *, weights: Path | None = None, mmproj: Path | None = None):
         self.exe = runtime / "llama" / "llama-server.exe"
-        self.weights = Path(os.environ.get("SUA_MODEL", runtime / "Qwen3-8B-Q4_K_M.gguf")).resolve()
+        self.weights = (weights or Path(os.environ.get("SUA_MODEL", runtime / "Qwen3-8B-Q4_K_M.gguf"))).resolve()
+        self.mmproj = mmproj
         self.name = self.weights.stem.replace("-", " ")
-        self.device = "CPU" if os.environ.get("SUA_CPU") == "1" else "CUDA · 자동 배분"
+        self.device = "CPU" if mmproj or os.environ.get("SUA_CPU") == "1" else "CUDA · 자동 배분"
         self.process = None
         self.client = None
 
     @property
     def ready(self):
-        return self.exe.is_file() and self.weights.is_file()
+        return (self.exe.is_file() and self.weights.is_file()
+                and (self.mmproj is None or self.mmproj.is_file()))
 
     async def close(self):
         if self.process is not None and self.process.poll() is None:
@@ -57,6 +59,9 @@ class Engine:
             "--batch-size", "256", "--ubatch-size", "128", "--reasoning", "off",
             "--sleep-idle-seconds", "180", "--log-disable",
         ]
+        if self.mmproj:
+            args.extend(["--offline", "--mmproj", str(self.mmproj), "--no-mmproj-offload",
+                         "--image-max-tokens", "768", "--threads", "6"])
         if self.device == "CPU":
             args.extend(["--device", "none", "--gpu-layers", "0"])
         else:

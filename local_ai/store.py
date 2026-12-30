@@ -1,6 +1,7 @@
 """Local chat history, shared memories and Korean/English document retrieval."""
 
 import hashlib
+import json
 import logging
 import re
 import sqlite3
@@ -13,8 +14,20 @@ from uuid import uuid4
 import numpy as np
 
 
+_DEFAULT_SETTINGS = {
+    "tone": "warm",
+    "length": "normal",
+    "instructions": "",
+    "memory_mode": "ask",
+    "use_memories": True,
+}
+
+
 _SCHEMA = """
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -145,6 +158,27 @@ class Store:
             if not db.execute(f"DELETE FROM {table} WHERE id=?", (item_id,)).rowcount:
                 raise KeyError(item_id)
 
+    def settings(self):
+        with self._db() as db:
+            row = db.execute("SELECT payload FROM settings WHERE id=1").fetchone()
+        return _DEFAULT_SETTINGS | (json.loads(row["payload"]) if row else {})
+
+    def save_settings(self, settings: dict) -> dict:
+        if not isinstance(settings, dict) or settings.keys() != _DEFAULT_SETTINGS.keys():
+            raise ValueError("설정 항목을 확인해 주세요.")
+        values = settings.copy()
+        for key, default in _DEFAULT_SETTINGS.items():
+            if not isinstance(values[key], type(default)):
+                raise ValueError("설정 값의 형식을 확인해 주세요.")
+            if isinstance(default, str):
+                value = values[key].strip()
+                values[key] = "" if key == "instructions" and not value else _text(value, "설정", 600)
+        with self._db(write=True) as db:
+            db.execute("""INSERT INTO settings(id, payload) VALUES (1, ?)
+                          ON CONFLICT(id) DO UPDATE SET payload=excluded.payload""",
+                       (json.dumps(values, ensure_ascii=False),))
+        return values
+
     def chats(self):
         return self._rows("SELECT * FROM chats ORDER BY updated_at DESC, rowid DESC")
 
@@ -195,14 +229,40 @@ class Store:
         return self._rows("SELECT * FROM memories ORDER BY rowid DESC")
 
     def add_memory(self, content):
+        result = self.learn_memory(content, None, auto=True)
+        if result is None:
+            raise ValueError("이미 저장된 기억입니다.")
+        if result["status"] == "full":
+            raise ValueError("기억은 최대 12개까지 저장할 수 있습니다.")
+        return dict(id=result["id"], content=result["content"])
+
+    def update_memory(self, item_id: str, content: str) -> dict:
         content = _text(content, "기억", 300)
-        item_id = uuid4().hex
         with self._db(write=True) as db:
-            if db.execute("SELECT count(*) FROM memories").fetchone()[0] >= 12:
-                raise ValueError("기억은 최대 12개까지 저장할 수 있습니다.")
-            if not db.execute("INSERT OR IGNORE INTO memories VALUES (?,?)", (item_id, content)).rowcount:
-                raise ValueError("이미 저장된 기억입니다.")
+            try:
+                updated = db.execute("UPDATE memories SET content=? WHERE id=?", (content, item_id))
+            except sqlite3.IntegrityError as error:
+                raise ValueError("이미 저장된 기억입니다.") from error
+            if not updated.rowcount:
+                raise KeyError(item_id)
         return dict(id=item_id, content=content)
+
+    def learn_memory(self, content: str, slot: str | None, *, auto: bool) -> dict | None:
+        """Check both manual and learned records under one lock. Never replace a fact."""
+        content = _text(content, "기억", 300)
+        with self._db(write=True) as db:
+            existing = {row["content"] for row in db.execute("SELECT content FROM memories")}
+            if content in existing:
+                return None
+            if slot and any(text.startswith(slot) for text in existing):
+                return dict(status="conflict", content=content)
+            if len(existing) >= 12:
+                return dict(status="full", content=content)
+            if not auto:
+                return dict(status="suggest", content=content)
+            item_id = uuid4().hex
+            db.execute("INSERT INTO memories(id, content) VALUES (?, ?)", (item_id, content))
+        return dict(status="saved", content=content, id=item_id)
 
     def delete_memory(self, item_id):
         self._delete("memories", item_id)
@@ -265,12 +325,15 @@ class Store:
                 for rank, (chunk_id,) in enumerate(rows):
                     scores[chunk_id] = 1 / (5 + rank)
             if vector is not None:
-                threshold = 0.80 if "e5" in self.embed.name.lower() else 0.45
+                is_e5 = "e5" in self.embed.name.lower()
                 semantic = []
-                for chunk_id, blob in db.execute("""
-                    SELECT c.id, c.vector FROM chunks c JOIN documents d ON c.doc_id=d.id
+                for chunk_id, blob, length in db.execute("""
+                    SELECT c.id, c.vector, length(c.excerpt) FROM chunks c JOIN documents d ON c.doc_id=d.id
                     WHERE d.model=?
                 """, (self.embed.name,)):
+                    # Very short greetings score highly even on unrelated E5
+                    # queries. Lexical matches are always retained independently.
+                    threshold = (0.9 if length < 10 else 0.8) if is_e5 else 0.45
                     stored = np.frombuffer(blob, dtype=np.float32)
                     if stored.shape == vector[0].shape:
                         similarity = float(stored @ vector[0])

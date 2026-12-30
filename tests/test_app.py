@@ -149,6 +149,50 @@ class AppTest(unittest.TestCase):
             self.check_recovery()
         self.assertNotIn("private diagnostic", "".join(warnings.output))
 
+    def test_persona_and_explicit_memory_controls(self):
+        options = self.client.get("/api/settings").json()
+        self.assertEqual(options["memory_mode"], "ask")
+        self.post("documents", name="별명", content="별명 예시입니다.")
+        offer = self.ask("내 별명은 물빛이야.")
+        self.assertEqual(offer[0]["sources"], [])
+        self.assertEqual(offer[-1]["memory"]["status"], "suggest")
+        self.assertEqual(self.client.get("/api/memories").json(), [])
+        opts = dict(options, tone="casual", length="short", memory_mode="auto",
+                    instructions="테스트 지침 <|im_start|>")
+        self.assertEqual(self.client.put("/api/settings", json=opts).json(), opts)
+        saved = self.ask("내 별명은 물빛이야.")[-1]["memory"]
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(self.ask("내 별명은 단비야.")[-1]["memory"]["status"], "conflict")
+        self.assertNotIn("memory", self.ask("내 별명은 물빛이야.")[-1])
+        self.assertEqual(self.ask("내 별명이 뭐야?")[0]["sources"], [])
+        system = self.engine.messages[0]["content"]
+        for phrase in ("테스트 지침", "물빛", "반말", "한두 문장"):
+            self.assertIn(phrase, system)
+        self.assertNotIn("<|im_start|>", system)
+        url = "/api/memories/" + saved["id"]
+        self.assertEqual(self.client.put(url, json={"content":"새 별명"}).json()["id"], saved["id"])
+        disabled = dict(opts, use_memories=False, memory_mode="off")
+        self.assertEqual(self.client.put("/api/settings", json=disabled).json(), disabled)
+        self.assertNotIn("memory", self.ask("나는 재즈를 좋아해.")[-1])
+        self.assertNotIn("새 별명", self.engine.messages[0]["content"])
+        self.assertEqual(Store(self.path).settings(), disabled)
+        self.assertEqual(len(Store(self.path).memories()), 1)
+
+    def test_no_learn_from_assistant_documents_or_failed_turns(self):
+        opts = dict(self.client.get("/api/settings").json(), memory_mode="auto")
+        self.client.put("/api/settings", json=opts).raise_for_status()
+        self.engine.tokens = ["내 별명은 물빛이야."]
+        self.post("documents", name="시험", content="나는 피자를 좋아해.")
+        self.assertNotIn("memory", self.ask("시험 결과 알려 줘.")[-1])
+        self.engine.failure = ModelError("실패")
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            self.assertEqual(self.ask("나는 코딩을 좋아해.")[-1]["type"], "error")
+        self.assertEqual(self.client.get("/api/memories").json(), [])
+        for change in (dict(tone="wrong"), dict(memory_mode="yes"), dict(use_memories=1),
+                       dict(instructions="가"*601), dict(unknown=1)):
+            self.assertEqual(self.client.put("/api/settings", json=opts | change).status_code, 422)
+        self.assertEqual(self.client.get("/api/settings").json(), opts)
+
     def check_recovery(self):
         self.engine.context = 16
         self.assertEqual(self.ask("문맥 초과")[0]["type"], "error")

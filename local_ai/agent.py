@@ -1,0 +1,144 @@
+"""Convert a single request to a bounded plan, then execute only the approved snapshot."""
+
+import asyncio
+import json
+import logging
+import secrets
+import time
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from .assistant import safe_text
+from .tools import TOOLS, Toolbox
+
+
+class RequestPlan(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    message: str = Field(min_length=1, max_length=1500)
+
+
+class Execute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=20, max_length=80)
+    chat_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+
+
+SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["steps"],
+    "properties": {
+        "steps": {"type": "array", "maxItems": 3, "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["tool", "argument", "content"],
+            "properties": {"tool": {"type": "string", "enum": list(TOOLS)},
+                           "argument": {"type": "string"}, "content": {"type": "string"}},
+        }},
+    },
+}
+
+
+async def plan_with_model(engine, message):
+    definitions = "\n".join(f"{k} = {v[0]} ({v[1]})" for k, v in TOOLS.items())
+    system = """당신은 수아의 작업 계획기입니다. 입력에 명시된 작업만 순서대로 계획하세요.
+최대 3단계입니다. 요청하지 않은 도구는 추가하지 마세요. 실행 결과를 예측하지 마세요.
+파일 삭제, 덮어쓰기, 명령줄, 지원하지 않는 기능이나 모호한 요청은 빈 steps로 거절하세요.
+argument에는 파일명, 도형명, 앱 이름, 검색어 중 하나만 넣으세요. 인자가 없으면 빈 문자열입니다.
+write에서만 content에 본문을 넣습니다. 검색어에 개인 정보나 파일 내용을 추가하지 마세요.
+검색 결과를 보관함에 저장하라는 경우 collect만 사용하세요. 파일 목록은 files, 서버 상태는 comfy입니다.
+""" + definitions
+    await engine.ensure()
+    response = await engine.client.post("/v1/chat/completions", json={
+        "model": "sua", "temperature": 0, "max_tokens": 1200,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "response_format": {"type": "json_schema", "json_schema": {"name": "actions", "schema": SCHEMA}},
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": safe_text(message)}],
+    })
+    choice = response.raise_for_status().json()["choices"][0]
+    if choice["finish_reason"] != "stop":
+        raise ValueError("계획이 너무 깁니다. 작업을 나누어 주세요.")
+    return json.loads(choice["message"]["content"])["steps"]
+
+
+def commands(message):
+    """A predictable offline path for precise tasks, even without model weights."""
+    steps = []
+    for line in message.splitlines():
+        name, _, payload = line.strip().partition(" ")
+        if not name.startswith("/"):
+            raise ValueError("한 줄에 하나씩 /명령 형식으로 입력하세요.")
+        arg, _, body = payload.partition("|") if name == "/write" else (payload, "", "")
+        if name in ("/files", "/comfy") and arg.strip():
+            raise ValueError("이 명령은 인자를 받지 않습니다.")
+        steps.append(dict(tool=name[1:], argument=arg, content=body))
+    return steps
+
+
+def agent_router(store, engine, busy):
+    router = APIRouter(prefix="/api")
+    box = Toolbox(store)
+    pending = {}
+    router.get("/tools")(box.describe)
+
+    @router.post("/plan")
+    async def plan(item: RequestPlan):
+        if item.message.startswith("/"):
+            proposed = commands(item.message)
+        else:
+            if busy.locked():
+                raise HTTPException(409, "다른 작업을 마친 뒤 시도해 주세요.")
+            async with busy:
+                try:
+                    proposed = await plan_with_model(engine, item.message)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("계획 생성 실패 (%s)", type(exc).__name__)
+                    raise HTTPException(503, "작업 계획을 만들지 못했습니다. 요청을 짧게 하거나 /명령을 사용하세요.") from None
+        if not isinstance(proposed, list) or not 1 <= len(proposed) <= 3:
+            raise ValueError("지원하는 작업을 한 번에 1~3개 지정해 주세요.")
+        steps = []
+        for step in proposed:
+            if (not isinstance(step, dict) or step.keys() != {"tool", "argument", "content"}
+                    or not all(isinstance(v, str) for v in step.values())):
+                raise ValueError("작업 내용을 다시 확인해 주세요.")
+            steps.append(box.validate(**step))
+        now = time.monotonic()
+        for key in list(pending):
+            if pending[key][0] < now:
+                del pending[key]
+        if len(pending) >= 32:
+            del pending[next(iter(pending))]
+        plan_id = secrets.token_urlsafe(24)
+        pending[plan_id] = now + 300, item.message, steps
+        return {"id": plan_id, "steps": steps}
+
+    @router.post("/execute")
+    async def execute(item: Execute):
+        if busy.locked():
+            raise HTTPException(409, "다른 작업을 마친 뒤 시도해 주세요.")
+        async with busy:
+            plan = pending.pop(item.id, None)
+            if not plan or plan[0] < time.monotonic():
+                raise HTTPException(409, "만료되었거나 처리된 계획입니다. 다시 요청해 주세요.")
+            _, message, steps = plan
+            chat = store.chat(item.chat_id) if item.chat_id else store.create_chat("작업 · " + message[:38])
+            cid = chat["id"]
+            results = []
+            for step in steps:
+                if step["tool"] == "workflow":
+                    # Release our GPU allocation before handing work to ComfyUI.
+                    await engine.close()
+                result = await asyncio.to_thread(box.execute, step)
+                results.append(result)
+                if not result["ok"]:
+                    break
+            summary = ["[작업 결과]"]
+            for step, result in zip(steps, results):
+                state = "완료" if result["ok"] else "실패"
+                summary.append(f"**{result['title']} · {state}** {step['argument']}\n{result['text']}")
+            if len(results) < len(steps):
+                summary.append("실패한 단계 이후의 작업은 실행하지 않았습니다.")
+            store.add_message(cid, "user", "[작업] " + message)
+            store.add_message(cid, "assistant", "\n\n".join(summary))
+            return {"chat_id": cid, "results": results}
+
+    return router
