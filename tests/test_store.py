@@ -1,0 +1,144 @@
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from local_ai.store import Store
+
+
+class FakeEmbedder:
+    name = "test-model"
+
+    def encode(self, texts, *, query=False):
+        return np.array([
+            [1, 0] if ("과일" if query else "사과") in text else [0, 1]
+            for text in texts
+        ], dtype=np.float32)
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "nested" / "test.db"
+        self.db = Store(self.path)
+
+    def test_persistence_order_citations_and_deletion(self):
+        first = self.db.create_chat("첫 번째")
+        second = self.db.create_chat("두 번째")
+        self.assertRegex(first["id"], r"^[a-f0-9]{32}$")
+        self.assertEqual(datetime.fromisoformat(first["updated_at"]).utcoffset(), timedelta())
+        doc = self.db.add_document("일정표", "회의는 목요일")
+        self.db.add_memory("존댓말 사용")
+        sources = self.db.search("회의가 언제야?")
+        self.assertEqual(sources, [dict(id=doc["id"], name="일정표", excerpt="회의는 목요일", ordinal=1)])
+        self.db.add_message(first["id"], "user", "회의 날짜는?")
+        self.db.add_message(first["id"], "assistant", "목요일", sources)
+        reopened = Store(self.path)
+        self.assertEqual([x["id"] for x in reopened.chats()], [first["id"], second["id"]])
+        self.assertEqual(reopened.chat(first["id"])["messages"], [
+            dict(role="user", content="회의 날짜는?", sources=[]),
+            dict(role="assistant", content="목요일", sources=sources),
+        ])
+        self.assertEqual(reopened.chat(second["id"]), second)
+        self.assertEqual(reopened.memories()[0]["content"], "존댓말 사용")
+        self.assertEqual(reopened.documents(), [doc])
+        reopened.delete_document(doc["id"])
+        self.assertEqual(reopened.chat(first["id"])["messages"][1]["sources"], [])
+        self.assertEqual(reopened.search("회의"), [])
+        reopened.delete_chat(first["id"])
+        self.assertEqual(len(reopened.chats()), 1)
+        with self.assertRaises(KeyError):
+            reopened.chat(first["id"])
+        with self.assertRaises(KeyError):
+            reopened.add_message(first["id"], "assistant", "이미 삭제됨")
+
+    def test_original_source_numbers_survive_partial_deletion(self):
+        chat = self.db.create_chat("남은 출처")
+        self.db.add_document("아침", "아침 일정")
+        self.db.add_document("저녁", "저녁 일정")
+        refs = self.db.search("일정")
+        self.db.add_message(chat["id"], "assistant", "참고 [1] [2]", refs)
+        self.db.delete_document(refs[0]["id"])
+        self.assertEqual(self.db.chat(chat["id"])["messages"][0]["sources"], [refs[1]])
+        self.assertEqual(refs[1]["ordinal"], 2)
+
+    def test_lexical_search_and_overlapping_chunks(self):
+        self.db.add_document("안내", "자동차의 색깔은 자주색입니다.")
+        doc = self.db.add_document("연구노트", "x" * 494 + " 한국어의 형태소분석 방법을 연구합니다." + "y" * 550)
+        self.assertGreater(doc["chunks"], 1)
+        results = self.db.search("형태소를 연구하는 방법")
+        self.assertIn("한국어의 형태소분석", results[0]["excerpt"])
+        self.assertTrue(all(len(r["excerpt"]) <= 500 for r in results))
+        self.assertEqual(self.db.search("연구노트", 1)[0]["id"], doc["id"])
+        self.assertEqual(self.db.search('"자동차는" + NEAR * (')[0]["name"], "안내")
+        self.assertEqual(self.db.search("금성의 중력"), [])
+        self.assertEqual(self.db.search(" "), [])
+        self.assertEqual(self.db.search("자동차", 0), [])
+
+    def test_hybrid_semantic_lookup_and_lexical_fallback(self):
+        db = Store(self.path, FakeEmbedder())
+        fruit = db.add_document("농원", "사과 판매")
+        db.add_document("다른 자료", "텃밭 가꾸기")
+        reopened = Store(self.path, FakeEmbedder())
+        self.assertEqual(reopened.search("과일")[0]["id"], fruit["id"])
+        reopened.embed.name = "different-model"
+        self.assertEqual(reopened.search("과일"), [])
+        self.assertEqual(reopened.search("사과")[0]["id"], fruit["id"])
+        self.assertEqual(self.db.search("과일"), [])
+        self.assertEqual(self.db.search("판매")[0]["id"], fruit["id"])
+        db.delete_document(fruit["id"])
+        self.assertEqual(db.search("과일"), [])
+
+    def test_broken_embedding_does_not_block_documents(self):
+        class Broken:
+            name = "broken"
+
+            def encode(self, *args, **kwargs):
+                raise OSError("internal error")
+
+        db = Store(self.path, Broken())
+        with self.assertLogs("local_ai.store", "WARNING") as logs:
+            db.add_document("자료", "핵심어 모음")
+            self.assertEqual(db.search("핵심어")[0]["name"], "자료")
+        self.assertNotIn("internal error", "".join(logs.output))
+
+    def test_validation_limits_and_atomic_write(self):
+        chat = self.db.create_chat("검증")
+        for bad in ["", "  ", "hi\x00", "x" * 301]:
+            with self.assertRaises(ValueError):
+                self.db.add_memory(bad)
+        with self.assertRaises(ValueError):
+            self.db.add_document("파일", "가" * 200_001)
+        self.db.add_document("파일", "본문")
+        with self.assertRaises(ValueError):
+            self.db.add_document("다른 이름", " 본문 ")
+        memory = self.db.add_memory("선호")
+        with self.assertRaises(ValueError):
+            self.db.add_memory("선호")
+        self.db.delete_memory(memory["id"])
+        self.assertEqual(self.db.memories(), [])
+        with self.assertRaises(KeyError):
+            self.db.delete_memory(memory["id"])
+        with self.assertRaises(ValueError):
+            self.db.add_message(chat["id"], "system", "역할")
+        with self.assertRaises(ValueError):
+            self.db.add_message(chat["id"], "user", "x" * 64_001)
+        with self.assertRaises(ValueError):
+            self.db.add_message(chat["id"], "assistant", "내용", [{"excerpt": ""}])
+        self.assertEqual(self.db.chat(chat["id"]), chat)
+
+    def test_concurrent_quota(self):
+        def add(i):
+            try:
+                self.db.add_memory(str(i))
+                return True
+            except ValueError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            self.assertEqual(sum(workers.map(add, range(16))), 12)
+        self.assertEqual(len(self.db.memories()), 12)

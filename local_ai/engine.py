@@ -1,0 +1,118 @@
+"""Manage a private, on-demand llama.cpp server bound to the loopback interface."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import time
+
+import httpx
+
+
+class ModelError(Exception):
+    """A message safe to display in the chat window."""
+
+
+class Engine:
+    context = 8192
+    max_reply = 1536
+
+    def __init__(self, runtime: Path):
+        self.exe = runtime / "llama" / "llama-server.exe"
+        self.weights = Path(os.environ.get("SUA_MODEL", runtime / "Qwen3-8B-Q4_K_M.gguf")).resolve()
+        self.name = self.weights.stem.replace("-", " ")
+        self.device = "CPU" if os.environ.get("SUA_CPU") == "1" else "CUDA · 자동 배분"
+        self.process = None
+        self.client = None
+
+    @property
+    def ready(self):
+        return self.exe.is_file() and self.weights.is_file()
+
+    async def close(self):
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            await asyncio.to_thread(self.process.wait)
+        self.process = None
+        if self.client:
+            await self.client.aclose()
+            self.client = None
+
+    async def ensure(self):
+        if not self.ready:
+            raise ModelError("모델 또는 실행 파일이 없습니다. setup.cmd를 실행해 주세요.")
+        if self.process is not None and self.process.poll() is None:
+            return
+        await self.close()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        secret = secrets.token_urlsafe(32)
+        args = [
+            str(self.exe), "--model", str(self.weights), "--host", "127.0.0.1", "--port", str(port),
+            "--alias", "sua", "--no-webui", "--parallel", "1", "--ctx-size", str(self.context),
+            "--batch-size", "256", "--ubatch-size", "128", "--reasoning", "off",
+            "--sleep-idle-seconds", "180", "--log-disable",
+        ]
+        if self.device == "CPU":
+            args.extend(["--device", "none", "--gpu-layers", "0"])
+        else:
+            args.extend(["--fit", "on", "--fit-target", "768", "--flash-attn", "on",
+                         "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"])
+        try:
+            self.process = subprocess.Popen(
+                args, cwd=self.exe.parent, stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env={**os.environ, "LLAMA_API_KEY": secret},
+            )
+            self.client = httpx.AsyncClient(
+                base_url=f"http://127.0.0.1:{port}", timeout=120, trust_env=False,
+                headers={"Authorization": "Bearer " + secret},
+            )
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline and self.process.poll() is None:
+                try:
+                    response = await self.client.get("/v1/models", timeout=2)
+                    if response.is_success:
+                        return
+                except httpx.TransportError:
+                    pass
+                await asyncio.sleep(0.25)
+            raise ModelError("모델을 시작할 수 없습니다. GPU 메모리를 확보하거나 CPU 모드로 실행해 주세요.")
+        except BaseException:
+            await self.close()
+            raise
+
+    async def count(self, messages):
+        template = await self.client.post("/apply-template", json={"messages": messages})
+        prompt = template.raise_for_status().json()["prompt"]
+        response = await self.client.post("/tokenize", json={
+            "content": prompt, "add_special": True, "parse_special": True,
+        })
+        return len(response.raise_for_status().json()["tokens"])
+
+    async def stream(self, messages):
+        payload = {
+            "model": "sua", "messages": messages, "stream": True, "temperature": 0.5,
+            "max_tokens": self.max_reply, "chat_template_kwargs": {"enable_thinking": False},
+        }
+        async with self.client.stream("POST", "/v1/chat/completions", json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    return
+                event = json.loads(data)
+                if "error" in event:
+                    raise ModelError("모델이 요청을 처리하지 못했습니다. 입력 길이를 줄여 다시 시도해 주세요.")
+                if choices := event.get("choices"):
+                    if text := choices[0]["delta"].get("content"):
+                        yield text
+                    if choices[0].get("finish_reason") == "length":
+                        yield "\n\n[답변 길이 제한에 도달했습니다. 이어서 질문해 주세요.]"
+        raise ModelError("응답이 중간에 끊겼습니다. 다시 시도해 주세요.")
