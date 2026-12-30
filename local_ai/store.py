@@ -25,11 +25,13 @@ _DEFAULT_SETTINGS = {
 
 _SCHEMA = """
 PRAGMA journal_mode=WAL;
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chats (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
@@ -65,6 +67,24 @@ CREATE INDEX IF NOT EXISTS sources_by_message ON sources(message_id);
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _metadata(row):
+    return dict(id=row["id"], title=row["title"], updated_at=row["updated_at"],
+                pinned=bool(row["pinned"]), archived=bool(row["archived"]))
+
+
+def _chat_row(db, chat_id):
+    row = db.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+    if row is None:
+        raise KeyError(chat_id)
+    return row
+
+
+def _insert_chat(db, title):
+    chat_id = uuid4().hex
+    db.execute("INSERT INTO chats(id,title,updated_at) VALUES (?,?,?)", (chat_id, title, _now()))
+    return chat_id
 
 
 def _text(value, label, maximum):
@@ -129,7 +149,14 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.embed = embed
         with self._db() as db:
+            # executescript commits the initial BEGIN. The script starts a new
+            # write transaction so schema checks and migrations remain atomic.
             db.executescript(_SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(chats)")}
+            if "pinned" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            if "archived" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
             if "ordinal" not in {row["name"] for row in db.execute("PRAGMA table_info(sources)")}:
                 db.execute("ALTER TABLE sources ADD COLUMN ordinal INTEGER")
                 db.execute("""UPDATE sources SET ordinal = (
@@ -179,21 +206,91 @@ class Store:
                        (json.dumps(values, ensure_ascii=False),))
         return values
 
-    def chats(self):
-        return self._rows("SELECT * FROM chats ORDER BY updated_at DESC, rowid DESC")
+    def chats(self, q: str = ""):
+        if not q.strip():
+            rows = self._rows("SELECT * FROM chats ORDER BY pinned DESC, updated_at DESC, rowid DESC")
+            return [_metadata(row) for row in rows]
+        q = _text(q, "검색어", 120)
+        literal = q.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        # SQLite's LIKE folds ASCII case only. Use the same rule to locate
+        # the matching excerpt, keeping complete message bodies off the wire.
+        locate = re.compile(re.escape(q), re.IGNORECASE | re.ASCII)
+        results = []
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT c.*, hit.content AS matched
+                FROM chats c LEFT JOIN messages hit
+                    ON c.title NOT LIKE :pattern ESCAPE '!' AND hit.id = (
+                        SELECT m.id FROM messages m WHERE m.chat_id=c.id
+                        AND m.content LIKE :pattern ESCAPE '!' ORDER BY m.id LIMIT 1
+                    )
+                WHERE c.title LIKE :pattern ESCAPE '!' OR hit.id IS NOT NULL
+                ORDER BY c.pinned DESC, c.updated_at DESC, c.rowid DESC
+            """, {"pattern": f"%{literal}%"})
+            for row in rows:
+                item = _metadata(row)
+                if text := row["matched"]:
+                    match = locate.search(text)
+                    start, end = max(0, match.start() - 20), match.end() + 25
+                    item["snippet"] = ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+                results.append(item)
+        return results
 
     def create_chat(self, title):
         title = _text(title, "대화 제목", 120)
-        chat_id, now = uuid4().hex, _now()
         with self._db(write=True) as db:
-            db.execute("INSERT INTO chats VALUES (?,?,?)", (chat_id, title, now))
-        return dict(id=chat_id, title=title, updated_at=now, messages=[])
+            chat_id = _insert_chat(db, title)
+            return dict(_metadata(_chat_row(db, chat_id)), messages=[])
+
+    def update_chat(self, chat_id, *, title=None, pinned=None, archived=None):
+        if pinned and archived:
+            raise ValueError("고정과 보관을 동시에 설정할 수 없습니다.")
+        with self._db(write=True) as db:
+            row = _chat_row(db, chat_id)
+            title = row["title"] if title is None else _text(title, "대화 제목", 120)
+            if archived:
+                pinned = False
+            if pinned:
+                archived = False
+            pinned = row["pinned"] if pinned is None else pinned
+            archived = row["archived"] if archived is None else archived
+            db.execute("UPDATE chats SET title=?, pinned=?, archived=? WHERE id=?",
+                       (title, pinned, archived, chat_id))
+            return _metadata(_chat_row(db, chat_id))
+
+    def fork_chat(self, chat_id, count):
+        if type(count) is not int or count < 0 or count % 2:
+            raise ValueError("질문과 답변 한 쌍을 기준으로 분기해 주세요.")
+        with self._db(write=True) as db:
+            original = _chat_row(db, chat_id)
+            if count > db.execute("SELECT count(*) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()[0]:
+                raise ValueError("분기 위치가 대화 범위를 벗어났습니다.")
+            # Put the number first so even truncated sidebar labels are distinct.
+            title = re.sub(r"^분기 [0-9]+ · ", "", original["title"])
+            used = {row[0] for row in db.execute("SELECT title FROM chats WHERE title LIKE '분기 %'")}
+            number = 1
+            while (label := f"분기 {number} · {title}"[:120].rstrip()) in used:
+                number += 1
+            branch = _insert_chat(db, label)
+            rows = db.execute("SELECT id, role FROM messages WHERE chat_id=? ORDER BY id LIMIT ?",
+                              (chat_id, count))
+            for index, row in enumerate(rows):
+                if row["role"] != ("user" if index % 2 == 0 else "assistant"):
+                    raise ValueError("질문과 답변이 짝을 이룬 대화만 분기할 수 있습니다.")
+                new_id = db.execute("""
+                    INSERT INTO messages(chat_id, role, content)
+                    SELECT ?, role, content FROM messages WHERE id=?
+                """, (branch, row["id"])).lastrowid
+                # Deleted documents can leave gaps in the original citations.
+                db.execute("""
+                    INSERT INTO sources(message_id, doc_id, excerpt, ordinal)
+                    SELECT ?, doc_id, excerpt, ordinal FROM sources WHERE message_id=? ORDER BY rowid
+                """, (new_id, row["id"]))
+        return self.chat(branch)
 
     def chat(self, chat_id):
         with self._db() as db:
-            chat = db.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
-            if chat is None:
-                raise KeyError(chat_id)
+            chat = _chat_row(db, chat_id)
             messages = {}
             for row in db.execute("""
                 SELECT m.id, m.role, m.content, s.doc_id, d.name, s.excerpt, s.ordinal
@@ -205,7 +302,7 @@ class Store:
                 if row["doc_id"]:
                     message["sources"].append(dict(id=row["doc_id"], name=row["name"],
                                                    excerpt=row["excerpt"], ordinal=row["ordinal"]))
-            return dict(chat, messages=list(messages.values()))
+            return dict(_metadata(chat), messages=list(messages.values()))
 
     def delete_chat(self, chat_id):
         self._delete("chats", chat_id)
@@ -215,7 +312,10 @@ class Store:
             raise ValueError("메시지 역할을 확인해 주세요.")
         content = _text(content, "메시지", 64_000)
         with self._db(write=True) as db:
-            if not db.execute("UPDATE chats SET updated_at=? WHERE id=?", (_now(), chat_id)).rowcount:
+            if not db.execute("""
+                UPDATE chats SET updated_at=?, archived=CASE WHEN ?='user' THEN 0 ELSE archived END
+                WHERE id=?
+            """, (_now(), role, chat_id)).rowcount:
                 raise KeyError(chat_id)
             message_id = db.execute("INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)",
                                     (chat_id, role, content)).lastrowid

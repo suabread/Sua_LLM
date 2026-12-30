@@ -183,22 +183,10 @@ settingsForm.onsubmit = async event => {
   }
 };
 
-// Only the few supported formatting constructs become elements. Model and file text
-// never passes through an HTML parser.
 function copyButton(text) {
   return iconButton("copy", "복사", async () => {
     try { await navigator.clipboard.writeText(text); toast("복사했어요."); }
     catch { toast("클립보드 권한을 확인해 주세요."); }
-  });
-}
-
-function prose(target, text) {
-  const parts = text.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|^#{1,6} [^\n]+$)/gm);
-  parts.forEach((part, index) => {
-    if (!(index % 2)) target.append(part);
-    else if (part.startsWith("#")) target.append(el("strong", "subheading", part.replace(/^#+ /, "").replaceAll("**", "")));
-    else if (part.startsWith("**")) target.append(el("strong", "", part.slice(2,-2)));
-    else target.append(el("code", "", part.slice(1,-1)));
   });
 }
 
@@ -228,16 +216,7 @@ function makeReply() {
     },
     finish(text, sources = [], memory, pair) {
       answer.classList.remove("pending");
-      answer.replaceChildren();
-      text.split(/\x60{3}/).forEach((part, index) => {
-        if (!(index % 2)) return prose(answer, part);
-        const header = el("header"), block = el("div", "snippet");
-        const match = /^([a-z0-9_+#.-]{0,30})[ \t]*\r?\n/i.exec(part);
-        const code = part.slice(match?.[0].length || 0).replace(/\n$/, "");
-        header.append(match?.[1] || "코드", copyButton(code));
-        block.append(header, el("pre", "", code));
-        answer.append(block);
-      });
+      renderMarkdown(answer, text);
       if (sources?.length) {
         const details = el("details");
         details.append(el("summary", "", "참고 자료 " + sources.length + "개"));
@@ -253,6 +232,7 @@ function makeReply() {
         const actions = el("div", "reply-actions");
         actions.append(copyButton(text));
         features.addActions(actions, text, pair);
+        if (pair) addBranchActions(actions, pair);
         reply.append(actions);
       }
       if (memory) showMemoryCard(reply, memory);
@@ -261,8 +241,17 @@ function makeReply() {
 }
 
 function userMessage(text) {
-  const node = el("article", "turn user", text);
+  const node = el("article", "turn user");
   node.setAttribute("aria-label", "나");
+  const index = $("messages").childElementCount;
+  const actions = el("div", "question-actions");
+  actions.append(copyButton(text));
+  if (!text.startsWith("[작업] ") && text.length <= input.maxLength) {
+    const edit = iconButton("pen", "질문 수정", () => editQuestion(index, text));
+    edit.classList.add("edit-question");
+    actions.append(edit);
+  }
+  node.append(el("div", "question-text", text), actions);
   $("messages").append(node);
 }
 
@@ -275,6 +264,7 @@ thread.onscroll = () => $("jump").hidden = atBottom();
 
 function showChat(id, title) {
   state.current = id;
+  $("current-options").hidden = !id;
   $("workspace").classList.remove("welcome");
   $("chat-title").textContent = title;
   thread.hidden = false;
@@ -291,87 +281,53 @@ function busy() {
 function newChat() {
   if (busy()) return;
   features.stopSpeech();
+  switchDraft(null);
   state.current = null;
   $("messages").replaceChildren();
   $("workspace").classList.add("welcome");
   $("chat-title").textContent = "새 대화";
-  thread.hidden = $("jump").hidden = true;
-  $("search-box").value = "";
-  input.value = "";
+  thread.hidden = $("jump").hidden = $("current-options").hidden = true;
+  resetHistory();
   notice();
-  renderChats();
   resizeInput();
   if (mobile.matches) sidebar(false);
   input.focus();
 }
 $("new-chat").onclick = newChat;
 
-async function openChat(id) {
+function showTranscript(chat) {
+  CSS.highlights?.delete("sua-search");
+  features.stopSpeech();
+  switchDraft(chat.id);
+  $("messages").replaceChildren();
+  for (const [index, m] of chat.messages.entries()) {
+    if (m.role === "user") userMessage(m.content);
+    else {
+      const previous = chat.messages[index - 1];
+      const pair = previous?.role === "user" ?
+        {chat_id:chat.id, index, question:previous.content} : null;
+      makeReply().finish(m.content, m.sources, null, pair);
+    }
+  }
+  notice();
+  showChat(chat.id, chat.title);
+  renderChats();
+  jump();
+}
+
+async function openChat(id, term = "") {
   if (busy()) return;
   if (mobile.matches) sidebar(false);
   state.loading = true;
   resizeInput();
   try {
     const chat = await request("chats/" + id);
-    features.stopSpeech();
-    $("messages").replaceChildren();
-    for (const [index, m] of chat.messages.entries()) {
-      if (m.role === "user") userMessage(m.content);
-      else {
-        const previous = chat.messages[index - 1];
-        const pair = previous?.role === "user" ?
-          {chat_id:chat.id, index, question:previous.content} : null;
-        makeReply().finish(m.content, m.sources, null, pair);
-      }
-    }
-    notice();
-    showChat(id, chat.title);
-    renderChats();
-    jump();
+    showTranscript(chat);
+    if (term) revealMatch(chat, term);
+    if (chat.archived) toast("메시지를 보내면 최근 대화로 복원돼요.");
   } catch (error) { notice(error.message); }
   finally { state.loading = false; resizeInput(); }
 }
-
-function renderChats() {
-  const filter = $("search-box").value.toLowerCase().trim();
-  const list = $("history");
-  list.replaceChildren();
-  const today = new Date();
-  const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-  let previous = "";
-  for (const chat of state.chats) {
-    if (!chat.title.toLowerCase().includes(filter)) continue;
-    const stamp = new Date(chat.updated_at);
-    const age = (day(today) - day(stamp)) / 86400000;
-    const label = age <= 0 ? "오늘" : age === 1 ? "어제" : age < 7 ? "지난 7일" :
-      stamp.toLocaleDateString("ko-KR", {year:"numeric", month:"long"});
-    if (state.chats.length > 3 && label !== previous) {
-      list.append(el("h3", "history-date", label));
-      previous = label;
-    }
-    const row = el("div", "row");
-    const button = el("button", "open-chat");
-    button.append(el("span", "", chat.title));
-    button.title = chat.title + "\n" + stamp.toLocaleString("ko-KR");
-    button.onclick = () => openChat(chat.id);
-    if (chat.id === state.current) {
-      row.classList.add("selected");
-      button.setAttribute("aria-current", "true");
-    }
-    row.append(button, removeButton("chats", chat));
-    list.append(row);
-  }
-  if (!list.childElementCount) list.append(el("p", "empty", filter ? "일치하는 대화가 없어요." : "아직 대화가 없어요."));
-}
-
-$("toggle-search").onclick = () => {
-  const box = $("search-box");
-  box.hidden = !box.hidden;
-  $("toggle-search").setAttribute("aria-expanded", String(!box.hidden));
-  if (box.hidden) { box.value = ""; renderChats(); }
-  else box.focus();
-};
-$("search-box").oninput = renderChats;
 
 const lastRefresh = {};
 async function refresh(kind) {
@@ -380,7 +336,7 @@ async function refresh(kind) {
   const data = await pending;
   if (pending !== lastRefresh[kind]) return;
   state[kind] = data;
-  if (kind === "chats") renderChats();
+  if (kind === "chats") updateHistory();
   else {
     if (kind === "memories") {
       const saved = $("messages").querySelector('.memory-card[data-status="saved"]');
@@ -419,6 +375,7 @@ function resizeInput() {
 }
 function setRequest(controller) {
   state.request = controller;
+  $("workspace").classList.toggle("generating", Boolean(controller));
   send.classList.toggle("streaming", Boolean(controller));
   send.replaceChildren(icon(controller ? "stop" : "up"));
   send.title = controller ? "응답 중지" : "보내기";
@@ -451,7 +408,8 @@ async function submit(event) {
       if (event.type === "start") {
         started = true;
         $("messages").querySelector(".memory-card")?.remove();
-        state.current = event.chat_id;
+        showChat(event.chat_id, $("chat-title").textContent);
+        if (!data.chat_id || archivedView) resetHistory();
         sources = event.sources;
         refresh("chats").catch(error => notice(error.message));
       }
@@ -485,7 +443,7 @@ async function submit(event) {
     clearTimeout(startupTimer);
     const following = atBottom();
     if (started) {
-      const pair = complete ? {chat_id:state.current, index:before + 1, question:message} : null;
+      const pair = {chat_id:state.current, index:before + 1, question:message};
       reply.finish(text, sources, memory, pair);
     }
     setRequest(null);
@@ -632,37 +590,42 @@ function updateLimit() {
 }
 field.oninput = updateLimit;
 
-function removeButton(kind, item) {
-  const label = {chats:"대화", memories:"기억", documents:"문서"}[kind];
-  const button = iconButton("delete", label + " 삭제", () => {
-    if (kind === "documents" && state.request) return libraryError("응답이 끝난 후 문서를 삭제해 주세요.");
-    if (kind === "chats" && busy()) return;
-    const dialog = $("confirmation");
-    $("confirm-title").textContent = label + " 삭제";
-    const name = item.title || item.name || item.content;
-    $("confirm-text").textContent = "‘" + name.slice(0, 64) + (name.length > 64 ? "…" : "") + "’ 항목을 삭제할까요? 삭제한 내용은 복구할 수 없어요.";
-    if (kind !== "chats") $("confirm-text").append(" 이미 작성한 대화 내용은 남아 있어요.");
-    dialog.returnValue = "";
-    dialog.onclose = async () => {
-      if (dialog.returnValue !== "delete") return;
-      try {
-        await request(kind + "/" + item.id, "DELETE");
-        if (kind === "chats" && state.current === item.id) newChat();
-        if (kind === "documents") {
-          for (const node of $("messages").querySelectorAll(".source")) {
-            if (node.dataset.docId !== item.id) continue;
-            const details = node.parentElement;
-            node.remove();
-            const remaining = details.childElementCount - 1;
-            if (remaining) details.firstElementChild.textContent = "참고 자료 " + remaining + "개";
-            else details.remove();
-          }
+function confirmRemoval(kind, item, label) {
+  if (kind === "documents" && state.request) return libraryError("응답이 끝난 후 문서를 삭제해 주세요.");
+  if (kind === "chats" && busy()) return;
+  const dialog = $("confirmation");
+  $("confirm-title").textContent = label + " 삭제";
+  const name = item.title || item.name || item.content;
+  $("confirm-text").textContent = "‘" + name.slice(0, 64) + (name.length > 64 ? "…" : "") + "’ 항목을 삭제할까요? 삭제한 내용은 복구할 수 없어요.";
+  if (kind !== "chats") $("confirm-text").append(" 이미 작성한 대화 내용은 남아 있어요.");
+  dialog.returnValue = "";
+  dialog.onclose = async () => {
+    if (dialog.returnValue !== "delete") return;
+    try {
+      await request(kind + "/" + item.id, "DELETE");
+      if (kind === "chats") {
+        if (state.current === item.id) newChat();
+        drafts.delete(item.id);
+      }
+      if (kind === "documents") {
+        for (const node of $("messages").querySelectorAll(".source")) {
+          if (node.dataset.docId !== item.id) continue;
+          const details = node.parentElement;
+          node.remove();
+          const remaining = details.childElementCount - 1;
+          if (remaining) details.firstElementChild.textContent = "참고 자료 " + remaining + "개";
+          else details.remove();
         }
-        await refresh(kind);
-      } catch (error) { (library.open ? libraryError : notice)(error.message); }
-    };
-    dialog.showModal();
-  });
+      }
+      await refresh(kind);
+    } catch (error) { (library.open ? libraryError : notice)(error.message); }
+  };
+  dialog.showModal();
+}
+
+function removeButton(kind, item) {
+  const label = kind === "memories" ? "기억" : "문서";
+  const button = iconButton("delete", label + " 삭제", () => confirmRemoval(kind, item, label));
   button.classList.add("remove");
   return button;
 }
@@ -748,17 +711,8 @@ $("add-item").onsubmit = async event => {
   finally { $("save").disabled = false; $("save").textContent = "저장"; }
 };
 
-document.addEventListener("keydown", event => {
-  if (event.isComposing || document.querySelector("dialog[open]")) return;
-  if ((event.ctrlKey || event.metaKey) && event.code === "KeyK") {
-    event.preventDefault();
-    newChat();
-  } else if (event.key === "Escape") {
-    if (document.activeElement === $("search-box")) $("toggle-search").click();
-    else if (document.body.classList.contains("open")) $("collapse").click();
-    else state.request?.abort();
-  }
+document.addEventListener("DOMContentLoaded", () => {
+  resizeInput();
+  refreshStatus();
+  for (const key of ["chats", "memories", "documents"]) refresh(key).catch(error => notice(error.message));
 });
-resizeInput();
-refreshStatus();
-for (const key of ["chats", "memories", "documents"]) refresh(key).catch(error => notice(error.message));

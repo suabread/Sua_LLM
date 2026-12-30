@@ -5,11 +5,15 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>수아 · 로컬 AI</title>
+  <script src="/assets/theme.js"></script>
   <link rel="icon" href="/assets/sua.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/markdown.css">
+  <script src="/assets/markdown.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/tools.js" defer></script>
+  <script src="/assets/conversations.js" defer></script>
 </head>
 <body>
   <svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -55,6 +59,17 @@
       <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
       <symbol id="chat" viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.7-3.6 8-8.5 8a10 10 0 0 1-4-.8L3 20l1.4-4.7a8 8 0 0 1-.9-3.8c0-4.5 3.6-8 8.5-8s8.5 3.5 8.5 8Z"/></symbol>
       <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="dots" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g></symbol>
+      <symbol id="pin" viewBox="0 0 24 24"><path d="m14 3 7 7-2 2-1-1-5 5-1 4-8-8 4-1 5-5-1-1 2-2ZM8 16l-5 5"/></symbol>
+      <symbol id="archive" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="1.5"/><path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9m-10 5h4"/></symbol>
+      <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+      <symbol id="retry" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 15-5l3 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-3-3m0 5v-5h5"/></symbol>
+      <symbol id="fork" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 7-12 2-12 8"/></symbol>
+      <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+      <symbol id="moon" viewBox="0 0 24 24"><path d="M20.6 14a9 9 0 1 1-11-11 8.4 8.4 0 0 0 11 11Z"/></symbol>
+      <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M8 21h8m-4-3v3"/></symbol>
+      <symbol id="keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+      <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5"/></symbol>
     </defs>
   </svg>
   <aside id="sidebar" aria-label="대화 탐색">
@@ -69,10 +84,11 @@
       <button id="open-settings" aria-haspopup="dialog"><svg><use href="#adjust"/></svg>수아 설정</button>
     </nav>
     <div class="history-heading">
-      <h2>최근 대화</h2>
-      <button id="toggle-search" class="icon small" aria-label="대화 제목 검색" title="대화 제목 검색" aria-expanded="false"><svg><use href="#search"/></svg></button>
+      <h2 id="history-title">최근 대화</h2>
+      <button id="toggle-search" class="icon small" aria-label="대화 검색" title="대화 검색 (Ctrl + Shift + F)" aria-expanded="false" aria-controls="search-box"><svg><use href="#search"/></svg></button>
+      <button id="toggle-archive" class="icon small" aria-label="보관된 대화" title="보관된 대화" aria-pressed="false"><svg><use href="#archive"/></svg></button>
     </div>
-    <input type="search" id="search-box" placeholder="대화 제목 검색" aria-label="대화 제목 검색" hidden>
+    <input type="search" id="search-box" placeholder="제목이나 본문 검색" aria-label="대화 제목과 본문 검색" autocomplete="off" maxlength="120" hidden>
     <div id="history"></div>
     <button id="model-info" title="모델 정보 확인">
       <span class="model-icon"><svg><use href="#chip"/></svg></span>
@@ -85,7 +101,11 @@
     <header>
       <button id="expand" class="icon" title="사이드바 열기" aria-label="사이드바 열기"><svg><use href="#panel"/></svg></button>
       <h1 id="chat-title">새 대화</h1>
-      <span class="private"><svg><use href="#lock"/></svg>로컬 AI</span>
+      <button id="current-options" class="icon small" title="대화 관리" aria-label="현재 대화 관리" aria-controls="chat-options" aria-expanded="false" hidden><svg><use href="#dots"/></svg></button>
+      <button id="quick-new" class="icon" title="새 대화" aria-label="새 대화"><svg><use href="#new"/></svg></button>
+      <button class="private" id="connection" title="로컬 모델 정보"><svg><use href="#lock"/></svg>로컬 AI</button>
+      <button id="shortcuts" class="icon" title="키보드 단축키 (Ctrl + /)" aria-label="키보드 단축키"><svg><use href="#keyboard"/></svg></button>
+      <button id="theme" class="icon" title="화면 테마" aria-label="화면 테마" popovertarget="theme-options"><svg><use href="#sun"/></svg></button>
     </header>
     <div id="thread" tabindex="0" aria-label="대화 내용" hidden><div id="messages" class="column"></div></div>
     <div class="column" id="entry">
@@ -112,10 +132,52 @@
         <button data-text="다음 글을 자연스럽고 간결하게 다듬어 줘."><svg><use href="#pen"/></svg>글 다듬기</button>
         <button data-text="다음 주제로 새로운 아이디어를 5개 제안해 줘."><svg><use href="#bulb"/></svg>아이디어 찾기</button>
         <button data-text="다음 코드를 읽고 동작 방식과 개선점을 알려 줘."><svg><use href="#code"/></svg>코드 분석</button>
+        <button data-text="아래 목표를 실천할 수 있도록 단계별 계획과 준비물을 정리해 줘."><svg><use href="#calendar"/></svg>계획 세우기</button>
       </div>
     </div>
     <footer>수아는 실수할 수 있어요. 중요한 정보는 다시 확인해 주세요.</footer>
   </main>
+  <div id="theme-options" class="popup" popover aria-label="화면 테마" role="group">
+    <button data-theme-choice="auto"><svg><use href="#monitor"/></svg>시스템 설정</button>
+    <button data-theme-choice="light"><svg><use href="#sun"/></svg>라이트 모드</button>
+    <button data-theme-choice="dark"><svg><use href="#moon"/></svg>다크 모드</button>
+  </div>
+  <div id="chat-options" class="popup" popover aria-label="대화 관리" role="group">
+    <button id="pin-chat"><svg><use href="#pin"/></svg><span>상단 고정</span></button>
+    <button id="rename-chat"><svg><use href="#pen"/></svg>제목 변경</button>
+    <button id="export-chat"><svg><use href="#download"/></svg>Markdown 저장</button>
+    <button id="archive-chat"><svg><use href="#archive"/></svg><span>대화 보관</span></button>
+    <hr>
+    <button id="delete-chat"><svg><use href="#delete"/></svg>대화 삭제</button>
+  </div>
+  <dialog id="rename" aria-labelledby="rename-heading">
+    <div class="dialog-head"><h2 id="rename-heading">대화 제목 변경</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <form id="rename-form">
+      <input id="rename-title" aria-label="새 대화 제목" maxlength="120" autocomplete="off" required>
+      <div id="rename-error" class="error" role="alert" hidden></div>
+      <div class="form-actions"><button type="button" class="secondary dismiss">취소</button><button id="save-title" class="primary">저장</button></div>
+    </form>
+  </dialog>
+  <dialog id="edit-question" aria-labelledby="question-heading">
+    <div class="dialog-head"><h2 id="question-heading">질문 수정</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>이전 대화는 그대로 두고, 이 질문부터 새 대화에서 이어가요.</p>
+    <form id="edit-question-form">
+      <textarea id="edited-question" aria-label="수정할 질문" maxlength="4000" rows="5" required></textarea>
+      <div id="question-error" class="error" role="alert" hidden></div>
+      <div class="form-actions"><button type="button" class="secondary dismiss">취소</button><button id="submit-edit" class="primary">새 대화로 보내기</button></div>
+    </form>
+  </dialog>
+  <dialog id="key-guide" aria-labelledby="keys-title">
+    <div class="dialog-head"><h2 id="keys-title">키보드 단축키</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <dl>
+      <dt>새 대화</dt><dd><kbd>Ctrl</kbd> <kbd>K</kbd></dd>
+      <dt>대화 검색</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd></dd>
+      <dt>메시지 전송</dt><dd><kbd>Enter</kbd></dd>
+      <dt>줄 바꿈</dt><dd><kbd>Shift</kbd> <kbd>Enter</kbd></dd>
+      <dt>응답 중지 · 창 닫기</dt><dd><kbd>Esc</kbd></dd>
+      <dt>단축키 보기</dt><dd><kbd>Ctrl</kbd> <kbd>/</kbd></dd>
+    </dl>
+  </dialog>
   <dialog id="agent" aria-labelledby="agent-title">
     <div class="dialog-head">
       <h2 id="agent-title">작업 요청</h2>

@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +37,16 @@ class Question(Input):
     message: str = Field(min_length=1, max_length=4000)
     chat_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
     use_docs: bool = True
+
+
+class ChatUpdate(Input):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    pinned: StrictBool | None = None
+    archived: StrictBool | None = None
+
+
+class ChatFork(Input):
+    count: int = Field(ge=0, multiple_of=2, strict=True)
 
 
 class Memory(Input):
@@ -113,7 +123,7 @@ def create_app(store=None, engine=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None)
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.1.0")
     app.include_router(agent_router(store, planner, generating))
     app.include_router(media_router())
     app.include_router(training_router(store))
@@ -126,7 +136,7 @@ def create_app(store=None, engine=None):
                 or (origin and origin != "http://" + host)
                 or request.headers.get("sec-fetch-site") == "cross-site"):
             return JSONResponse({"detail": "로컬 앱에서만 접근할 수 있습니다."}, 403)
-        if request.method in ("POST", "PUT"):
+        if request.method in ("POST", "PUT", "PATCH"):
             if request.headers.get("content-type", "").split(";")[0] != "application/json":
                 return JSONResponse({"detail": "JSON 요청이 필요합니다."}, 415)
             length = request.headers.get("content-length", "")
@@ -162,11 +172,25 @@ def create_app(store=None, engine=None):
 
     @app.get("/api/status")
     async def status():
-        return dict(app="Sua_LLM", version="1.0.0", model=engine.name, ready=engine.ready, device=engine.device,
+        return dict(app="Sua_LLM", version=app.version, model=engine.name, ready=engine.ready, device=engine.device,
                     embedding=store.embed is not None,
                     detail="로컬 모델 준비 완료" if engine.ready else "setup.cmd를 실행해 주세요.")
 
-    app.get("/api/chats")(store.chats)
+    @app.get("/api/chats")
+    def chats(q: str = Query(default="", max_length=120)):
+        return store.chats(q)
+
+    @app.patch("/api/chats/{chat_id}")
+    def update_chat(chat_id: str, item: ChatUpdate):
+        fields = item.model_dump(exclude_unset=True)
+        if not fields or None in fields.values() or (item.pinned and item.archived):
+            raise HTTPException(422, "변경할 대화 제목이나 고정·보관 상태를 확인해 주세요.")
+        return store.update_chat(chat_id, **fields)
+
+    @app.post("/api/chats/{chat_id}/fork")
+    def fork_chat(chat_id: str, item: ChatFork):
+        return store.fork_chat(chat_id, item.count)
+
     app.get("/api/settings")(store.settings)
     app.get("/api/chats/{chat_id}")(store.chat)
     app.get("/api/memories")(store.memories)
