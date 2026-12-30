@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const input = $("prompt"), thread = $("thread"), send = $("send");
 const mobile = matchMedia("(max-width: 800px)");
+const compactSplit = matchMedia("(max-width: 1340px)");
 const state = {chats: [], documents: [], memories: [], current: null, request: null, loading: false};
 
 function el(tag, cls, text) {
@@ -46,7 +47,9 @@ async function request(path, method = "GET", data, signal) {
   }
   if (!response.ok) {
     const {detail} = await response.json().catch(() => ({}));
-    throw new Error(typeof detail === "string" ? detail : "요청에 실패했어요. (" + response.status + ")");
+    const error = new Error(typeof detail === "string" ? detail : "요청에 실패했어요. (" + response.status + ")");
+    error.status = response.status;
+    throw error;
   }
   if (path === "chat") return response;
   if (path === "speak") return response.blob();
@@ -94,16 +97,20 @@ async function refreshStatus() {
   $("model-detail").textContent = s.detail;
 }
 
+function drawer() {
+  return mobile.matches || (compactSplit.matches && !$("notebook").hidden);
+}
 function sidebar(open) {
-  document.body.classList.toggle("open", mobile.matches && open);
-  document.body.classList.toggle("closed", !mobile.matches && !open);
-  $("workspace").inert = mobile.matches && open;
-  $("backdrop").hidden = !mobile.matches || !open;
+  const floating = drawer();
+  document.body.classList.toggle("open", floating && open);
+  document.body.classList.toggle("closed", !floating && !open);
+  $("workspace").inert = $("notebook").inert = floating && open;
+  $("backdrop").hidden = !floating || !open;
 }
 $("expand").onclick = () => { sidebar(true); $("collapse").focus(); };
 $("collapse").onclick = () => { sidebar(false); $("expand").focus(); };
 $("backdrop").onclick = $("collapse").onclick;
-mobile.onchange = () => sidebar(!mobile.matches);
+mobile.onchange = compactSplit.onchange = () => sidebar(!drawer());
 $("model-info").onclick = () => { $("info").showModal(); refreshStatus(); };
 $("refresh").onclick = refreshStatus;
 document.querySelectorAll(".dismiss").forEach(b => b.onclick = () => b.closest("dialog").close());
@@ -230,7 +237,14 @@ function makeReply() {
       }
       if (text) {
         const actions = el("div", "reply-actions");
-        actions.append(copyButton(text));
+        actions.append(copyButton(text), notes.button(text, "markdown", pair?.question));
+        for (const snippet of answer.querySelectorAll(".snippet")) {
+          const header = snippet.querySelector("header");
+          const language = header.querySelector("span").textContent;
+          const markdown = /^(md|markdown)$/i.test(language);
+          header.insertBefore(notes.button(snippet.querySelector("pre").textContent,
+            markdown ? "markdown" : "code", markdown ? pair?.question : language), header.lastElementChild);
+        }
         features.addActions(actions, text, pair);
         if (pair) addBranchActions(actions, pair);
         reply.append(actions);
@@ -290,7 +304,7 @@ function newChat() {
   resetHistory();
   notice();
   resizeInput();
-  if (mobile.matches) sidebar(false);
+  if (drawer()) sidebar(false);
   input.focus();
 }
 $("new-chat").onclick = newChat;
@@ -317,7 +331,7 @@ function showTranscript(chat) {
 
 async function openChat(id, term = "") {
   if (busy()) return;
-  if (mobile.matches) sidebar(false);
+  if (drawer()) sidebar(false);
   state.loading = true;
   resizeInput();
   try {

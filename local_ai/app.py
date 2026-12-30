@@ -20,6 +20,8 @@ from .assistant import prepare
 from .engine import Engine, ModelError
 from .media import media_router
 from .memory import candidate
+from .notes import notes_router
+from .revision import revision_router
 from .store import Store
 from .training import AdapterEngine, training_router
 
@@ -123,7 +125,9 @@ def create_app(store=None, engine=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.1.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.2.0")
+    app.include_router(notes_router(store))
+    app.include_router(revision_router(engine, generating))
     app.include_router(agent_router(store, planner, generating))
     app.include_router(media_router())
     app.include_router(training_router(store))

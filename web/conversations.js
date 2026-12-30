@@ -183,10 +183,15 @@ async function downloadChat(id) {
         "- [" + (s.ordinal ?? i + 1) + "] " + s.name).join("\n"));
     }
   }
-  const blob = new Blob([rows.join("\n\n") + "\n"], {type:"text/markdown;charset=utf-8"});
+  downloadText(chat.title, rows.join("\n\n") + "\n", "markdown");
+}
+
+function downloadText(title, content, format) {
+  const code = format === "code";
+  const blob = new Blob([content], {type:code ? "text/plain;charset=utf-8" : "text/markdown;charset=utf-8"});
   const link = el("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "수아 - " + chat.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 80) + ".md";
+  link.download = "수아 - " + title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 80) + (code ? ".txt" : ".md");
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
@@ -296,7 +301,7 @@ function editQuestion(index, text) {
 }
 
 document.addEventListener("keydown", event => {
-  if (event.isComposing || document.querySelector("dialog[open]")) return;
+  if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
   const ctrl = event.ctrlKey || event.metaKey;
   if (ctrl && event.code === "KeyK") {
     event.preventDefault();

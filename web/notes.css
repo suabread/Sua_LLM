@@ -1,0 +1,174 @@
+/* Keep the conversation readable when the editor occupies the right pane. */
+.with-notes #workspace {container-type:inline-size}
+.with-notes #open-notes,.with-notes #open-notes svg {color:var(--accent)}
+.with-notes #open-notes {background:var(--tint)}
+.snippet header {gap:3px}
+.snippet .to-note + button {margin-left:0}
+
+#notebook {
+  --gutter:clamp(20px,2.4vw,42px);
+  flex:0 0 min(48%,860px); min-width:0; overflow:auto;
+  display:flex; flex-direction:column; background:var(--surface);
+  border-left:1px solid var(--line); box-shadow:-6px 0 24px #1a247005;
+}
+@media (min-width:1341px) {
+  body:not(.closed) #notebook {flex-basis:min(calc((100% - var(--side)) / 2),860px)}
+}
+@media (min-width:901px) and (max-width:1340px) {
+  .with-notes #sidebar {display:none; position:fixed; inset:0 auto 0 0; z-index:4; width:300px}
+  .with-notes.open #sidebar {display:flex}
+  .with-notes #backdrop {position:fixed; inset:0; z-index:3}
+  .with-notes #expand,.with-notes #quick-new {display:inline-flex}
+}
+@media (max-width:900px) {
+  .with-notes #workspace,.with-notes #sidebar,.with-notes #backdrop {display:none}
+  #notebook {flex-basis:100%; border-left:0}
+}
+@container (max-width:564px) {
+  #workspace > header {padding-inline:15px}
+  #shortcuts {display:none}
+  .column {width:calc(100% - 36px)}
+  .toolbar {gap:6px; flex-wrap:wrap}
+  #counter {order:-1; width:100%; text-align:right; padding-right:3px}
+  #microphone {margin-left:auto}
+  #greeting {gap:10px; margin-bottom:22px}
+  #greeting .mark {width:58px; height:58px}
+  #greeting h2 {font-size:29px}
+  #starters {gap:8px}
+  #starters button {padding:7px 10px; font-size:13px}
+}
+@container (max-width:485px) {
+  #use-docs,#open-agent {padding-inline:9px}
+  #starters {max-width:300px; margin-inline:auto}
+}
+
+/* Heading and editing surface */
+.note-bar,.note-actions,.revision-row,.revision-input,.notes-find,.note-row {
+  display:flex; align-items:center; gap:8px;
+}
+.note-bar {flex:none; height:70px; padding-inline:calc(var(--gutter) - 8px); border-bottom:1px solid var(--line)}
+#browse-notes {flex:none; font-weight:640; padding:8px}
+#browse-notes svg,.revision-row svg {color:var(--accent)}
+#note-save-state,#note-length,#revision-range {
+  font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums;
+}
+#note-save-state {margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#note-save-state[data-dirty="true"] {color:var(--accent)}
+#save-note {flex:none; font-size:14px; padding:8px 16px}
+#note-history svg,#close-note svg {width:19px; height:19px}
+#note-sheet {flex:1; min-height:220px; display:flex; flex-direction:column; padding:24px var(--gutter) 0}
+#note-title,#note-content,#revision-instruction {
+  background:transparent; border:0; padding:0; border-radius:0; caret-color:var(--accent);
+}
+#note-title {font-size:clamp(23px,2vw,30px); font-weight:710; line-height:1.5; letter-spacing:-.04em}
+#note-title:focus-visible {outline:none; box-shadow:0 1px var(--accent)}
+.note-actions {flex:none; margin:12px 0 15px; padding-bottom:12px; border-bottom:1px solid var(--line); gap:4px}
+.note-actions svg {width:17px; height:17px}
+#note-format,#preview-note {
+  font:550 13px/1.5 Pretendard,"Malgun Gothic",sans-serif; letter-spacing:-.01em;
+  border:0; border-radius:8px; color:var(--muted); height:32px; padding:0 9px; cursor:pointer;
+}
+#note-format {background:var(--paper); color:var(--ink); padding-left:7px}
+#preview-note {gap:6px}
+#preview-note[aria-pressed="true"] {color:var(--accent); background:var(--tint)}
+#note-length {margin-left:auto; margin-right:6px; text-align:right; overflow-wrap:anywhere}
+#note-content,#note-preview {
+  flex:1; min-height:0; overflow:auto; resize:none; white-space:pre-wrap; overflow-wrap:anywhere;
+  font-size:16px; font-weight:440; line-height:1.8; tab-size:4; padding:4px 4px 20px 0;
+}
+#note-content:focus-visible {outline:0}
+#note-sheet:has(#note-content:focus-visible) .note-actions {
+  border-color:color-mix(in srgb,var(--accent) 48%,var(--line));
+}
+#note-content::selection {background:color-mix(in srgb,var(--accent) 25%,transparent)}
+#note-sheet.code :is(#note-content,#note-preview),#revision-comparison.code pre,#version-text.code {
+  font:14px/1.75 Consolas,monospace; letter-spacing:normal;
+}
+#note-preview > pre {white-space:pre-wrap; padding:0; font:inherit}
+#note-error,#note-save-copy {margin:8px var(--gutter) 0}
+#note-save-copy {font-size:14px; color:var(--accent)}
+
+/* Selection-aware editing request */
+#revision-form {flex:none; margin:0 var(--gutter); padding:16px 0 max(22px,env(safe-area-inset-bottom)); border-top:1px solid var(--line)}
+.revision-row {justify-content:space-between; font-size:13px; color:var(--muted)}
+.revision-row label {display:flex; align-items:center; gap:6px; color:var(--ink); font-weight:590}
+.revision-row svg {width:17px; height:17px}
+#revision-range {text-align:right}
+.revision-input {
+  padding:7px 8px 7px 15px; margin-top:10px; border-radius:16px; border:1px solid var(--line);
+  background:var(--paper);
+}
+.revision-input:focus-within {border-color:var(--accent); box-shadow:0 0 0 3px var(--tint)}
+#revision-instruction {min-width:0; outline:0; font-size:15px}
+#request-revision {border-radius:50%; color:#fff; background:#4158df; width:34px; height:34px}
+#request-revision:hover:enabled {background:#3046d0}
+#request-revision:disabled {background:var(--line); color:var(--muted); opacity:1}
+#revision-pending {margin-top:9px}
+#cancel-revision {flex:none; color:var(--danger); padding:3px 8px}
+
+/* Library, revisions and comparison */
+.notes-find {align-items:stretch}
+#note-search {min-width:0; font-size:16px}
+#new-note {flex:none; font-size:14px; gap:6px; padding:9px 14px}
+#new-note svg {width:17px; height:17px}
+#notes-list,#versions-list {overflow:auto; overscroll-behavior:contain}
+#notes-list {max-height:46dvh; margin-top:14px}
+#versions-list {max-height:22dvh}
+.note-row + .note-row {border-top:1px solid var(--line)}
+.open-note,.open-version {width:100%; min-width:0; justify-content:start; text-align:left; gap:11px; padding:10px}
+.open-note svg,.open-version svg {color:var(--accent); width:19px; height:19px}
+.open-note span,.open-version span {min-width:0}
+.open-note strong,.open-version strong {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:590}
+.open-note small,.open-version small {display:block; margin-top:3px; color:var(--muted); font-size:12px; word-break:keep-all}
+.open-version[aria-pressed="true"] {background:var(--tint); color:var(--accent)}
+.open-note:focus-visible,.open-version:focus-visible {outline-offset:-3px}
+#unsaved-note,#delete-note {width:min(420px,calc(100% - 28px))}
+#discard-note {color:var(--danger); margin-right:auto; padding:7px 3px}
+#revision-review {width:min(850px,calc(100% - 28px))}
+#revision-comparison {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:16px 0}
+#revision-comparison section {display:flex; flex-direction:column}
+#revision-comparison h3 {font-size:14px; font-weight:620; color:var(--muted); margin-bottom:6px}
+#revision-comparison pre,#version-text {
+  flex:1 0 auto; font:inherit; line-height:1.7; letter-spacing:inherit; white-space:pre-wrap; overflow-wrap:anywhere;
+  max-height:50dvh; background:var(--paper); padding:15px; border-radius:12px;
+}
+#revision-comparison section:last-child h3 {color:var(--accent)}
+#revision-comparison #revision-result {background:var(--tint)}
+#version-text {max-height:29dvh; margin-top:12px}
+
+@media (max-width:640px) {
+  #revision-comparison {grid-template-columns:1fr}
+  #revision-comparison pre {max-height:24dvh}
+  #revision-instruction,#note-sheet.code #note-content {font-size:16px}
+}
+@media (max-width:440px) {
+  #notebook {--gutter:16px}
+  .note-bar {height:56px; gap:3px}
+  #browse-notes {padding:6px; gap:5px; font-size:14px}
+  #save-note {padding-inline:12px}
+  #note-sheet {padding-top:16px}
+  #preview-note {padding:0 7px}
+  #note-length {margin-right:0}
+  #note-content,#note-preview {padding-right:0}
+  #revision-form {padding-top:12px; padding-bottom:max(14px,env(safe-area-inset-bottom))}
+  #unsaved-note .form-actions {font-size:13px; gap:5px}
+  #keep-note,#save-before-switch {padding:9px 11px}
+  #new-note {padding-inline:10px}
+}
+@media (max-width:360px) {
+  #preview-note span {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+}
+@media (max-height:680px) {
+  .with-notes #greeting .mark {display:none}
+  .with-notes .welcome .toolbar {margin-top:14px}
+}
+@media (max-height:580px) {
+  .note-bar {height:46px}
+  #note-sheet {min-height:138px; padding-top:8px}
+  #note-title {font-size:20px}
+  .note-actions {margin:4px 0 6px; padding-bottom:4px}
+  #revision-form {padding-block:8px}
+  .revision-input {padding-block:3px; margin-top:5px}
+  #sidebar {overflow:auto}
+  #history {min-height:90px}
+}

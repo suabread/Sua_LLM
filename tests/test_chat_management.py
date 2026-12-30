@@ -78,7 +78,7 @@ class ChatManagementTest(unittest.TestCase):
         return response.json()
 
     def test_order_and_archive_state_through_send(self):
-        self.assertEqual(self.client.get("/api/status").json()["version"], "1.1.0")
+        self.assertEqual(self.client.get("/api/status").json()["version"], self.client.app.version)
         second = self.store.create_chat("나중 대화")
         self.assertEqual(self.client.get("/api/chats").json()[0]["id"], second["id"])
         stamp = self.store.chat(self.cid)["updated_at"]

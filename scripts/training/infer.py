@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 import sys
 
-from common import PROMPT_TOKENS, configure, load_model, messages, prompt_ids
+if __package__:
+    from .common import PROMPT_TOKENS, configure, load_model, messages, prompt_ids
+else:
+    from common import PROMPT_TOKENS, configure, load_model, messages, prompt_ids
 
 
 def apply_adapter(model, path):
@@ -28,6 +31,19 @@ def apply_adapter(model, path):
     set_peft_model_state_dict(model, weights)
 
 
+def decode_answer(tokenizer, ids, max_tokens, eos_token_id):
+    """Keep indentation and signal truncation just like the llama.cpp engine."""
+    answer = tokenizer.decode(ids, skip_special_tokens=True)
+    if not answer.strip():
+        raise ValueError("빈 답변을 받았습니다.")
+    if eos_token_id is None:
+        eos_token_id = tokenizer.eos_token_id
+    stops = (eos_token_id,) if isinstance(eos_token_id, int) else (eos_token_id or ())
+    if len(ids) >= max_tokens and ids[-1] not in stops:
+        answer += "\n\n[답변 길이 제한에 도달했습니다. 이어서 질문해 주세요.]"
+    return answer
+
+
 def infer(adapter: Path, history, max_tokens: int):
     if not 1 <= max_tokens <= 2048:
         raise ValueError("답변 길이는 1~2048토큰으로 설정해 주세요.")
@@ -43,10 +59,8 @@ def infer(adapter: Path, history, max_tokens: int):
         result = model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs),
                                 max_new_tokens=max_tokens, do_sample=False,
                                 temperature=None, top_p=None, top_k=None)
-    answer = tokenizer.decode(result[0, len(ids):], skip_special_tokens=True).strip()
-    if not answer:
-        raise ValueError("빈 답변을 받았습니다.")
-    return answer
+    generated = result[0, len(ids):].tolist()
+    return decode_answer(tokenizer, generated, max_tokens, model.generation_config.eos_token_id)
 
 
 if __name__ == "__main__":
