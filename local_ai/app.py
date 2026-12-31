@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -27,6 +27,7 @@ from .projects import ChatTarget, Identifier, projects_router
 from .providers import Providers, Remote, previous_turns
 from .revision import revision_router
 from .store import ProjectConflict, Store
+from .streaming import GenerationResponse, until_disconnect
 from .training import AdapterEngine, training_router
 
 
@@ -44,6 +45,10 @@ class Question(ChatTarget):
     use_docs: bool = True
     mode: Literal["fast", "deep", "auto"] = "fast"
     remote: Remote | None = None
+
+
+class RuntimeAction(Input):
+    action: Literal["auto", "cpu", "unload", "warm"]
 
 
 class ChatUpdate(Input):
@@ -131,7 +136,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.5.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.6.0")
     providers = Providers(provider_keys)
     app.include_router(providers.router(engine))
     app.include_router(comparison_router(store, engine, providers, generating))
@@ -188,11 +193,34 @@ def create_app(store=None, engine=None, *, provider_keys=None):
 
     app.mount("/assets", StaticFiles(directory=ROOT / "web"))
 
+    managed = isinstance(engine, Engine) and engine.mmproj is None
+
     @app.get("/api/status")
     async def status():
+        runtime = None
+        if managed:
+            runtime = dict(mode=engine.mode, running=engine.running, busy=generating.locked(), context=engine.context)
         return dict(app="Sua_LLM", version=app.version, model=engine.name, ready=engine.ready, device=engine.device,
-                    embedding=store.embed is not None,
+                    embedding=store.embed is not None, runtime=runtime,
                     detail="로컬 모델 준비 완료" if engine.ready else "setup.cmd를 실행해 주세요.")
+
+    @app.post("/api/runtime")
+    async def configure_runtime(item: RuntimeAction, request: Request):
+        if not managed:
+            raise HTTPException(422, "이 모델은 실행 장치 변경을 지원하지 않습니다.")
+        if generating.locked():
+            raise HTTPException(409, "진행 중인 작업을 마치거나 중지한 뒤 다시 시도해 주세요.")
+        async with generating:
+            try:
+                if item.action == "warm":
+                    await until_disconnect(engine.ensure(), request.receive)
+                else:
+                    await engine.configure(item.action)
+            except ModelError as error:
+                raise HTTPException(503, str(error)) from None
+            except OSError:
+                raise HTTPException(503, "추론 엔진을 제어하지 못했습니다. 상태를 다시 확인해 주세요.") from None
+        return await status()
 
     @app.get("/api/chats")
     def chats(q: str = Query(default="", max_length=120)):
@@ -245,9 +273,10 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         return store.add_document(item.name, item.content)
 
     @app.post("/api/chat")
-    async def chat(item: Question, request: Request):
+    async def chat(item: Question):
+        busy_detail = "다른 대화에 답변 중입니다. 잠시 후 다시 시도해 주세요."
         if generating.locked():
-            raise HTTPException(409, "다른 대화에 답변 중입니다. 잠시 후 다시 시도해 주세요.")
+            raise HTTPException(409, busy_detail)
         if not item.remote and not engine.ready:
             raise HTTPException(503, "모델을 설치하려면 setup.cmd를 실행해 주세요.")
         if "\x00" in item.message:
@@ -272,7 +301,6 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             settings = store.settings()
             if project:
                 settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
-        await generating.acquire()
 
         async def local_input():
             matches = []
@@ -294,8 +322,6 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                     messages, sources = await local_input()
                     stream = selected.stream(messages)
                 async with aclosing(stream):
-                    if await request.is_disconnected():
-                        return
                     # Authentication errors must leave the prompt editable and
                     # avoid creating an empty transcript or a spurious turn.
                     first = ""
@@ -306,8 +332,6 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                                 break
                         if not first.strip():
                             raise ModelError("외부 모델에서 답변을 받지 못했어요.")
-                    if await request.is_disconnected():
-                        return
                     chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40], item.project_id)["id"]
                     store.add_message(chat_id, "user", item.message)
                     yield event("start", chat_id=chat_id, sources=sources, model_tag=tag)
@@ -315,8 +339,6 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                         output.append(first)
                         yield event("token", text=first)
                     async for text in stream:
-                        if await request.is_disconnected():
-                            return
                         output.append(text)
                         yield event("token", text=text)
                 if not "".join(output).strip():
@@ -332,10 +354,9 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                     chat_id = None
                 yield event("error", detail=detail)
             finally:
-                generating.release()
                 if chat_id:
                     store.add_message(chat_id, "assistant", "".join(output) + " [응답 중지]", sources)
 
-        return StreamingResponse(reply(), media_type="application/x-ndjson")
+        return GenerationResponse(reply(), generating, busy_detail)
 
     return app

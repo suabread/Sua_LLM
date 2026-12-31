@@ -15,8 +15,10 @@
   <link rel="stylesheet" href="/assets/models.css">
   <link rel="stylesheet" href="/assets/compose.css">
   <link rel="stylesheet" href="/assets/compare.css">
+  <link rel="stylesheet" href="/assets/device.css">
   <script src="/assets/markdown.js" defer></script>
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/device.js" defer></script>
   <script src="/assets/tools.js" defer></script>
   <script src="/assets/conversations.js" defer></script>
   <script src="/assets/notes.js" defer></script>
@@ -116,7 +118,7 @@
     </div>
     <input type="search" id="search-box" placeholder="제목이나 본문 검색" aria-label="대화 제목과 본문 검색" autocomplete="off" maxlength="120" hidden>
     <div id="history"></div>
-    <button id="model-info" title="모델 정보 확인">
+    <button id="model-info" title="모델 정보와 실행 장치" aria-haspopup="dialog" aria-controls="info">
       <span class="model-icon"><svg><use href="#chip"/></svg></span>
       <span class="model-label"><strong id="model-name">로컬 모델</strong><span id="model-state">연결 확인 중</span></span>
       <svg class="chev"><use href="#chevron"/></svg>
@@ -548,8 +550,29 @@
   <dialog id="info" aria-labelledby="info-title">
     <div class="dialog-head"><h2 id="info-title">로컬 모델</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
     <dl id="specs"></dl>
-    <p id="model-detail"></p>
-    <button class="secondary" id="refresh">상태 다시 확인</button>
+    <p id="model-detail" role="status"></p>
+    <section id="runtime-panel" aria-labelledby="runtime-title" hidden>
+      <div class="runtime-heading">
+        <h3 id="runtime-title">실행 장치 선택</h3>
+        <span id="runtime-state" role="status"></span>
+      </div>
+      <div class="runtime-modes" role="group" aria-labelledby="runtime-title" aria-describedby="runtime-hint">
+        <button type="button" id="runtime-auto" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#check"/></svg>자동 배분</button>
+        <button type="button" id="runtime-cpu" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#check"/></svg>CPU 전용</button>
+      </div>
+      <p id="runtime-hint">GPU가 바쁘면 CPU 전용을 선택하세요. 장치를 바꾸면 모델을 메모리에서 내리고 다음 요청부터 새 장치를 사용해요. 서버를 다시 시작할 때까지 모든 탭에 적용돼요.</p>
+      <div class="runtime-memory">
+        <button type="button" class="secondary" id="runtime-warm" aria-describedby="runtime-memory-hint" hidden disabled>미리 불러오기</button>
+        <button type="button" class="secondary" id="runtime-cancel" hidden>취소</button>
+        <button type="button" class="secondary" id="runtime-unload" aria-describedby="runtime-memory-hint" disabled>메모리 비우기</button>
+        <p id="runtime-memory-hint"></p>
+      </div>
+    </section>
+    <div class="error" id="runtime-error" role="alert" hidden></div>
+    <div class="runtime-footer">
+      <span id="runtime-message" role="status"></span>
+      <button type="button" id="refresh"><svg aria-hidden="true"><use href="#retry"/></svg>상태 다시 확인</button>
+    </div>
   </dialog>
   <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <h2 id="confirm-title"></h2><p id="confirm-text"></p>

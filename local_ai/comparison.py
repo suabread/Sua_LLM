@@ -7,7 +7,6 @@ import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .assistant import safe_text
@@ -15,6 +14,7 @@ from .cloud import stream_cloud
 from .engine import ModelError
 from .projects import Identifier
 from .providers import Remote
+from .streaming import GenerationResponse
 
 
 PREVIEW_TTL = 30 * 60
@@ -36,32 +36,6 @@ class Selection(BaseModel):
 
 def _event(kind, **data):
     return json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n"
-
-
-class _PreviewResponse(StreamingResponse):
-    """Observe disconnects even when no tokens are available to send yet."""
-
-    def __init__(self, stream, busy):
-        super().__init__(stream, media_type="application/x-ndjson")
-        self.busy = busy
-
-    async def __call__(self, scope, receive, send):
-        if self.busy.locked():
-            raise HTTPException(409, "다른 작업이 끝난 후 비교해 주세요.")
-        async with self.busy, aclosing(self.body_iterator):
-            sending = asyncio.create_task(self.stream_response(send))
-            closed = asyncio.create_task(self.listen_for_disconnect(receive))
-            try:
-                await asyncio.wait((sending, closed), return_when=asyncio.FIRST_COMPLETED)
-                if sending.done():
-                    await sending
-            except OSError:
-                # ASGI 2.4 can report a closed connection directly from send().
-                return
-            finally:
-                sending.cancel()
-                closed.cancel()
-                await asyncio.gather(sending, closed, return_exceptions=True)
 
 
 def comparison_router(store, engine, providers, busy):
@@ -130,7 +104,7 @@ def comparison_router(store, engine, providers, busy):
             except Exception:
                 yield _event("error", detail="비교 답변을 만들지 못했습니다. 다시 시도해 주세요.")
 
-        return _PreviewResponse(preview(), busy)
+        return GenerationResponse(preview(), busy, "다른 작업이 끝난 후 비교해 주세요.")
 
     @router.post("/compare/save")
     async def save(item: Selection):

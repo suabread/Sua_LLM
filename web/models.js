@@ -232,9 +232,9 @@ const models = (() => {
     });
   }
 
-  function progress() {
+  function progress(actual) {
     if (selected) return selected.label + " 응답 대기 중";
-    return mode === "deep" ? "수아가 문제를 검토하고 있어요" : "로컬 답변 준비 중";
+    return actual === "local:deep" ? "수아가 문제를 검토하고 있어요" : "로컬 답변 준비 중";
   }
 
   async function comparisonChoices() {

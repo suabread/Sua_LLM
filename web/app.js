@@ -64,27 +64,23 @@ function toast(text) {
   toastTimer = setTimeout(() => $("toast").hidden = true, 2300);
 }
 
-function notice(message = "") {
+function notice(message = "", showRuntime = false) {
   const box = $("notice");
   box.hidden = !message;
   box.replaceChildren(message);
   if (message) {
+    if (showRuntime && !$("runtime-panel").hidden) {
+      const settings = el("button", "", "실행 장치 확인");
+      settings.onclick = () => $("model-info").click();
+      box.append(settings);
+    }
     const close = el("button", "", "닫기");
     close.onclick = () => notice();
     box.append(close);
   }
 }
 
-async function refreshStatus() {
-  $("refresh").disabled = true;
-  let s;
-  try {
-    s = await request("status");
-  } catch (error) {
-    s = {model:"로컬 모델", ready:false, detail:error.message};
-  } finally {
-    $("refresh").disabled = false;
-  }
+function renderStatus(s) {
   $("model-name").textContent = s.model;
   $("model-state").textContent = s.ready ? "사용 가능" : "확인 필요";
   $("model-state").classList.toggle("ready", s.ready);
@@ -94,7 +90,11 @@ async function refreshStatus() {
     el("dt", "", "실행 장치"), el("dd", "", s.device || "확인 중"),
     el("dt", "", "문서 검색"), el("dd", "", s.embedding ? "의미 + 키워드" : "키워드")
   );
+  if (s.runtime?.context) {
+    $("specs").append(el("dt", "", "문맥 한도"), el("dd", "", s.runtime.context.toLocaleString("ko-KR") + "토큰"));
+  }
   $("model-detail").textContent = s.detail;
+  $("model-detail").hidden = Boolean(s.runtime && s.ready);
 }
 
 function drawer() {
@@ -111,8 +111,6 @@ $("expand").onclick = () => { sidebar(true); $("collapse").focus(); };
 $("collapse").onclick = () => { sidebar(false); $("expand").focus(); };
 $("backdrop").onclick = $("collapse").onclick;
 mobile.onchange = compactSplit.onchange = () => sidebar(!drawer());
-$("model-info").onclick = () => { $("info").showModal(); refreshStatus(); };
-$("refresh").onclick = refreshStatus;
 document.querySelectorAll(".dismiss").forEach(b => b.onclick = () => b.closest("dialog").close());
 
 const settings = $("settings"), settingsForm = $("settings-form");
@@ -434,11 +432,16 @@ async function submit(event) {
   setRequest(controller);
   showChat(state.current, state.current ? originalTitle : Array.from(message.replace(/\s+/g, " ")).slice(0, 40).join(""));
   userMessage(message);
-  const reply = makeReply(models.tag());
+  let activeModel = models.tag();
+  const reply = makeReply(activeModel);
   const clock = performance.now();
   const startupTimer = setInterval(() => {
     const elapsed = Math.floor((performance.now() - clock) / 1000);
-    reply.waiting(models.progress() + " · " + elapsed + "초");
+    let progress = models.progress(activeModel) + " · " + elapsed + "초";
+    if (!selection.remote && elapsed >= 30 && !$("runtime-panel").hidden) {
+      progress += " · 오래 걸리면 중지한 뒤 로컬 AI에서 실행 장치를 확인하세요.";
+    }
+    reply.waiting(progress);
   }, 1000);
   jump();
   try {
@@ -447,6 +450,7 @@ async function submit(event) {
       if (event.type === "error") throw new Error(event.detail);
       if (event.type === "start") {
         started = true;
+        activeModel = event.model_tag || activeModel;
         reply.identify(event.model_tag);
         $("messages").querySelector(".memory-card")?.remove();
         showChat(event.chat_id, $("chat-title").textContent);
@@ -468,7 +472,7 @@ async function submit(event) {
     }
     if (!complete) throw new Error("응답 연결이 종료됐어요.");
   } catch (error) {
-    if (!controller.signal.aborted) notice(error.message);
+    if (!controller.signal.aborted) notice(error.message, !selection.remote);
     if (!started) {
       const messages = $("messages");
       while (messages.childElementCount > before) messages.lastElementChild.remove();

@@ -53,9 +53,27 @@ class Engine:
             self.context = 16384
             self.max_reply = 2048
         self.name = self.weights.stem.replace("-", " ")
-        self.device = "CPU" if mmproj or os.environ.get("SUA_CPU") == "1" else "CUDA · 자동 배분"
+        self.mode = "cpu" if mmproj or os.environ.get("SUA_CPU") == "1" else "auto"
         self.process = None
         self.client = None
+
+    @property
+    def device(self):
+        return "CPU" if self.mode == "cpu" else "CUDA · 자동 배분"
+
+    @property
+    def running(self):
+        # The process can sleep between requests, so this is not a VRAM reading.
+        return self.process is not None and self.process.poll() is None
+
+    async def configure(self, action):
+        """Called while holding the app's generation lock. Load lazily on next use."""
+        if self.mmproj or action not in ("auto", "cpu", "unload"):
+            raise ModelError("이 모델에서는 실행 장치를 변경할 수 없습니다.")
+        if action != self.mode:
+            await self.close()
+            if action != "unload":
+                self.mode = action
 
     @property
     def ready(self):
@@ -74,7 +92,7 @@ class Engine:
         raise ModelError("이 모델에서는 선택한 답변 모드를 사용할 수 없습니다.")
 
     async def close(self):
-        if self.process is not None and self.process.poll() is None:
+        if self.running:
             self.process.terminate()
             await asyncio.to_thread(self.process.wait)
         self.process = None
@@ -85,7 +103,7 @@ class Engine:
     async def ensure(self):
         if not self.ready:
             raise ModelError("모델 또는 실행 파일이 없습니다. setup.cmd를 실행해 주세요.")
-        if self.process is not None and self.process.poll() is None:
+        if self.running:
             return
         await self.close()
         with socket.socket() as sock:
@@ -108,7 +126,7 @@ class Engine:
         if self.mmproj:
             args.extend(["--offline", "--mmproj", str(self.mmproj), "--no-mmproj-offload",
                          "--image-max-tokens", "768", "--threads", "6"])
-        if self.device == "CPU":
+        if self.mode == "cpu":
             args.extend(["--device", "none", "--gpu-layers", "0"])
         else:
             args.extend(["--fit", "on", "--fit-target", "768", "--flash-attn", "on",
@@ -133,7 +151,9 @@ class Engine:
                 except httpx.TransportError:
                     pass
                 await asyncio.sleep(0.25)
-            raise ModelError("모델을 시작할 수 없습니다. GPU 메모리를 확보하거나 CPU 모드로 실행해 주세요.")
+            if self.mode == "cpu":
+                raise ModelError("CPU에서 모델을 시작할 수 없습니다. 사용 가능한 메모리와 모델 파일을 확인해 주세요.")
+            raise ModelError("모델을 시작할 수 없습니다. GPU 메모리를 확보하거나 로컬 모델에서 CPU를 선택해 주세요.")
         except BaseException:
             await self.close()
             raise
