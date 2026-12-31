@@ -1,0 +1,75 @@
+/* Keep the destination visible independently of the selected project. */
+#model-bar {display:flex; align-items:center; gap:6px; margin:-5px 0 12px}
+#model-bar button {height:32px; gap:6px; padding:0 10px; font-size:13px; color:var(--muted); border-radius:10px}
+#model-bar svg {width:16px; height:16px}
+#model-bar #choose-model {font-size:14px; font-weight:650; color:var(--ink); background:var(--paper)}
+#model-bar #choose-model svg:first-child {color:var(--accent)}
+#model-bar #choose-model svg:last-child {width:14px; height:14px; color:var(--muted); transform:rotate(90deg)}
+#model-bar #choose-model:hover,#model-bar [aria-pressed="true"] {background:var(--tint); color:var(--accent)}
+#model-bar #quick-depth {border:1px solid var(--line); border-radius:16px}
+#model-bar #quick-depth[aria-pressed="true"] {border-color:transparent; font-weight:620}
+#model-bar #back-local {margin-left:auto}
+#composer {padding-top:16px}
+.welcome .toolbar {margin-top:20px}
+.reply-model {font-size:13px; line-height:1.6; margin:3px 0 5px; font-weight:590; color:var(--muted)}
+:root {--cloud-ink:light-dark(#8d4f10,#ffc481); --cloud-fill:light-dark(#fff1dd,#402e20)}
+.cloud-mode #connection,.reply-model.external {color:var(--cloud-ink)}
+.cloud-mode #model-bar #choose-model {background:var(--cloud-fill); color:var(--cloud-ink)}
+.cloud-mode #model-bar #choose-model svg:first-child {color:inherit}
+.cloud-mode #composer:focus-within {border-color:color-mix(in srgb,var(--cloud-ink) 50%,var(--line))}
+
+/* Model list and temporary credentials */
+#model-picker {width:min(484px,calc(100% - 28px))}
+.model-section {margin:20px 0 6px; font-size:13px; font-weight:580; color:var(--muted)}
+.model-option {width:100%; min-width:0; gap:12px; padding:11px 12px; justify-content:start; border-radius:14px}
+.model-option[aria-pressed="true"] {background:var(--tint); color:var(--accent)}
+.model-option > svg {height:18px; width:18px; margin-left:auto}
+.model-copy {text-align:left; min-width:0; display:grid; gap:2px}
+.model-copy strong {font-size:15px; font-weight:630}
+.model-copy small {font-size:13px; font-weight:440; color:var(--muted); overflow-wrap:anywhere}
+.model-glyph {
+  display:grid; place-items:center; flex:none; width:36px; height:36px;
+  color:var(--accent); border-radius:12px; background:color-mix(in srgb,currentColor 9%,transparent);
+}
+#use-openai .model-glyph {color:light-dark(#0b8060,#71d8b0)}
+#use-gemini .model-glyph {color:light-dark(#5663d2,#adadff)}
+#use-anthropic .model-glyph {color:light-dark(#b15a2b,#f1a27f)}
+.provider-row {display:flex; align-items:center; gap:7px}
+#provider-form > label {display:block; margin:18px 0 6px; font-size:14px; font-weight:600}
+#default-model {font-size:13px; color:var(--accent); padding:6px 0}
+#model-settings .form-actions {justify-content:end}
+#forget-key {margin-right:auto; font-size:14px; color:var(--danger)}
+#model-picker .model-note,#model-settings .model-note,#cloud-review .model-note {
+  background:var(--paper); border-radius:12px; font-size:13px; padding:12px 14px;
+  margin:16px 0 0; word-break:keep-all; overflow-wrap:anywhere;
+}
+#model-settings .form-actions,#cloud-review .form-actions {margin-top:18px}
+#cloud-target {font-weight:600; color:var(--cloud-ink); margin-bottom:12px}
+#outgoing-question {
+  max-height:26dvh; white-space:pre-wrap; overflow:auto; border:1px solid var(--line);
+  padding:12px 14px; border-radius:12px; line-height:1.7;
+}
+#continue-label {display:flex; align-items:center; gap:7px; margin-top:15px; font-size:14px}
+#continue-remote {width:16px; height:16px; margin:0; accent-color:#4158df}
+#continue-hint {font-size:13px; margin:4px 0 0 23px}
+#outgoing-history {margin:8px 0; font-size:14px}
+#outgoing-history summary {color:var(--accent)}
+#outgoing-history div {max-height:22dvh; overflow:auto; white-space:pre-wrap; padding:0 9px}
+#outgoing-history strong {display:block; color:var(--muted); margin:8px 0 3px; font-size:12px}
+@media (max-width:520px) {
+  #provider-model,#provider-key {font-size:16px}
+  .model-option {padding:9px 8px; gap:8px}
+  .model-glyph {width:31px; height:31px; border-radius:10px}
+  #model-bar button {padding-inline:8px}
+  #model-settings .form-actions {flex-wrap:wrap}
+  #model-settings .form-actions button {font-size:13px; padding-inline:8px}
+  #model-bar {margin-bottom:9px}
+  .model-copy small {font-size:12px}
+}
+@media (max-height:520px) {
+  #model-bar {margin-bottom:4px}
+  #model-bar button {height:27px}
+  #composer {padding-block:9px}
+  #prompt {max-height:16dvh}
+  .toolbar {margin-top:6px}
+}

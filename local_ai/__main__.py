@@ -11,6 +11,7 @@ import uvicorn
 from fastapi import HTTPException, Request
 
 from .app import ROOT, create_app, load_store
+from .providers import take_environment_keys
 
 
 async def main():
@@ -41,7 +42,8 @@ async def main():
                 webbrowser.open(url)
             return
 
-    app = create_app(store=load_store(args.data_dir / "sua.sqlite3"))
+    keys = take_environment_keys()
+    app = create_app(store=load_store(args.data_dir / "sua.sqlite3"), provider_keys=keys)
     config = uvicorn.Config(app, host="127.0.0.1", port=args.port, access_log=False,
                             proxy_headers=False, timeout_graceful_shutdown=10)
     server = uvicorn.Server(config)

@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS chats (
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
     chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-    role TEXT NOT NULL, content TEXT NOT NULL
+    role TEXT NOT NULL, content TEXT NOT NULL, model_tag TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_by_chat ON messages(chat_id);
 CREATE TABLE IF NOT EXISTS memories (
@@ -238,6 +238,8 @@ class Store:
             if "project_id" not in columns:
                 db.execute("ALTER TABLE chats ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL")
             db.execute("CREATE INDEX IF NOT EXISTS chats_by_project ON chats(project_id)")
+            if "model_tag" not in {row["name"] for row in db.execute("PRAGMA table_info(messages)")}:
+                db.execute("ALTER TABLE messages ADD COLUMN model_tag TEXT")
             if "ordinal" not in {row["name"] for row in db.execute("PRAGMA table_info(sources)")}:
                 db.execute("ALTER TABLE sources ADD COLUMN ordinal INTEGER")
                 db.execute("""UPDATE sources SET ordinal = (
@@ -392,8 +394,8 @@ class Store:
                 if row["role"] != ("user" if index % 2 == 0 else "assistant"):
                     raise ValueError("질문과 답변이 짝을 이룬 대화만 분기할 수 있습니다.")
                 new_id = db.execute("""
-                    INSERT INTO messages(chat_id, role, content)
-                    SELECT ?, role, content FROM messages WHERE id=?
+                    INSERT INTO messages(chat_id, role, content, model_tag)
+                    SELECT ?, role, content, model_tag FROM messages WHERE id=?
                 """, (branch, row["id"])).lastrowid
                 # Deleted documents can leave gaps in the original citations.
                 db.execute("""
@@ -407,12 +409,14 @@ class Store:
             chat = _chat_row(db, chat_id)
             messages = {}
             for row in db.execute("""
-                SELECT m.id, m.role, m.content, s.doc_id, d.name, s.excerpt, s.ordinal
+                SELECT m.id, m.role, m.content, m.model_tag, s.doc_id, d.name, s.excerpt, s.ordinal
                 FROM messages m LEFT JOIN sources s ON s.message_id=m.id
                 LEFT JOIN documents d ON d.id=s.doc_id
                 WHERE m.chat_id=? ORDER BY m.id, s.rowid
             """, (chat_id,)):
                 message = messages.setdefault(row["id"], dict(role=row["role"], content=row["content"], sources=[]))
+                if row["model_tag"]:
+                    message["model_tag"] = row["model_tag"]
                 if row["doc_id"]:
                     message["sources"].append(dict(id=row["doc_id"], name=row["name"],
                                                    excerpt=row["excerpt"], ordinal=row["ordinal"]))
@@ -421,7 +425,7 @@ class Store:
     def delete_chat(self, chat_id):
         self._delete("chats", chat_id)
 
-    def add_message(self, chat_id, role, content, sources=None):
+    def add_message(self, chat_id, role, content, sources=None, *, model_tag=None):
         if role not in ("user", "assistant"):
             raise ValueError("메시지 역할을 확인해 주세요.")
         content = _text(content, "메시지", 64_000)
@@ -431,8 +435,8 @@ class Store:
                 WHERE id=?
             """, (_now(), role, chat_id)).rowcount:
                 raise KeyError(chat_id)
-            message_id = db.execute("INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)",
-                                    (chat_id, role, content)).lastrowid
+            message_id = db.execute("INSERT INTO messages(chat_id,role,content,model_tag) VALUES (?,?,?,?)",
+                                    (chat_id, role, content, model_tag)).lastrowid
             for ordinal, source in enumerate(sources or (), 1):
                 # A document might have been removed while the model was generating.
                 excerpt = _text(source["excerpt"], "발췌문", 500)

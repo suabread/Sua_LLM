@@ -1,0 +1,93 @@
+/* Starter cards and the matching keyboard palette */
+#starters {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto;
+  gap:9px; max-width:none; margin-top:19px;
+}
+#starters button {
+  min-width:0; gap:10px; padding:13px 12px; justify-content:start;
+  border:1px solid var(--line); border-radius:16px; color:var(--ink);
+  background:color-mix(in srgb,var(--paper) 52%,transparent);
+}
+#starters button:hover:enabled {
+  background:var(--raised); border-color:color-mix(in srgb,var(--accent) 42%,var(--line));
+}
+.example-icon {
+  display:grid; place-items:center; flex:none; width:32px; height:32px;
+  color:var(--accent); background:color-mix(in srgb,currentColor 10%,transparent); border-radius:10px;
+}
+.example-icon.edit,.example-icon.translate {color:light-dark(#7453cd,#b69cfe)}
+.example-icon.ideas,.example-icon.explain {color:light-dark(#ad6400,#ffbd67)}
+.example-icon.code,.example-icon.compare {color:light-dark(#068568,#55cfaa)}
+.example-icon.plan,.example-icon.meeting {color:light-dark(#276dbc,#8cbcf9)}
+#starters button .example-icon svg,.example-icon svg {color:inherit; width:17px; height:17px}
+.example-label {font-size:14px; font-weight:620; line-height:1.4; text-align:left; white-space:nowrap}
+.example-label small {display:block; font-size:12px; font-weight:450; margin-top:2px; color:var(--muted)}
+#starters #more-prompts {
+  flex-direction:column; justify-content:center; min-width:70px; gap:2px; padding:6px 10px;
+  color:var(--muted); font-size:12px; background:none;
+}
+#more-prompts kbd {display:none}
+#starters #more-prompts svg {width:20px; height:20px; color:inherit}
+
+#prompt-palette {
+  display:flex; flex-direction:column; position:fixed; z-index:2; overflow:hidden;
+  border:1px solid var(--line); border-radius:17px; background:var(--raised);
+  box-shadow:0 2px 8px #1423440a,0 10px 40px #13244624;
+}
+.example-heading {
+  display:flex; align-items:center; padding:5px 7px 4px 16px;
+  color:var(--muted); font-size:13px; font-weight:600;
+}
+.example-heading span {margin:0 6px 0 auto; font-size:12px; font-weight:450; white-space:pre}
+#prompt-choices {
+  min-height:0; max-height:336px; padding:0 6px; margin:0 0 6px; overflow:auto; overscroll-behavior:contain;
+}
+.example-option {
+  display:flex; align-items:center; gap:12px; min-height:54px; padding:6px 10px;
+  border-radius:11px; cursor:pointer;
+}
+.example-option:hover {background:var(--paper)}
+.example-option[aria-selected="true"] {background:var(--tint); color:var(--accent)}
+.example-option code {margin-left:auto; color:var(--muted); font:13px Consolas,monospace}
+.example-empty {color:var(--muted); padding:10px; font-size:14px; word-break:keep-all}
+
+@media (max-width:1010px) {
+  #starters {gap:6px}
+  #starters button {padding:11px 6px; gap:6px; justify-content:center}
+  #starters .example-icon {width:25px; height:27px; border-radius:8px}
+  #starters .example-label {font-size:13px}
+  #starters .example-label small {display:none}
+}
+@container (max-width:740px) {
+  #starters {gap:6px}
+  #starters button {padding:10px 4px; gap:6px; justify-content:center}
+  #starters .example-icon {width:25px; height:27px; border-radius:8px}
+  #starters .example-label {font-size:13px}
+  #starters .example-label small {display:none}
+}
+@media (max-width:586px), (min-width:801px) and (max-width:882px) {
+  #starters {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:15px}
+  #starters button {border-radius:13px; gap:9px; padding:9px}
+  #starters #more-prompts {grid-column:1/-1; justify-self:center; flex-direction:row; border:0; gap:7px}
+  #more-prompts kbd {display:block; border-color:var(--line); padding:1px 5px; font-size:11px}
+  #starters #more-prompts svg {width:16px}
+}
+@container (max-width:580px) {
+  #starters {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:15px}
+  #starters button {border-radius:13px; gap:9px; padding:9px}
+  #starters #more-prompts {grid-column:1/-1; justify-self:center; flex-direction:row; border:0; gap:7px}
+}
+@media (max-height:760px) {
+  #starters.long-prompt {display:none}
+  .welcome #entry {padding-bottom:10px}
+  .welcome .toolbar {margin-top:14px}
+  #greeting {gap:12px; margin-bottom:20px}
+  #greeting .mark {width:54px; height:54px}
+}
+@media (max-height:650px) {
+  #starters {gap:5px; margin-top:10px}
+  #starters button {padding-block:7px}
+}
+@media (max-height:580px) {
+  #starters {display:none}
+}

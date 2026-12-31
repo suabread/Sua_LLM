@@ -33,12 +33,12 @@ function iconButton(id, label, action) {
   return b;
 }
 
-async function request(path, method = "GET", data, signal) {
+async function request(path, method = "GET", data, signal, headers = {}) {
   let response;
   try {
     response = await fetch("/api/" + path, {
       method, signal, cache: "no-store",
-      headers: data ? {"Content-Type": "application/json"} : {},
+      headers: data ? {"Content-Type": "application/json", ...headers} : headers,
       body: method === "GET" || data == null ? undefined : JSON.stringify(data)
     });
   } catch (error) {
@@ -197,24 +197,28 @@ function copyButton(text) {
   });
 }
 
-function makeReply() {
+function makeReply(tag) {
   const turn = el("article", "turn");
   turn.setAttribute("aria-label", "수아");
   const logo = icon("brand");
   logo.classList.add("mark");
   const reply = el("div", "reply");
+  const label = el("div", "reply-model", models.label(tag));
+  if (tag) turn.dataset.modelTag = tag;
+  if (tag && !tag.startsWith("local:")) label.classList.add("external");
+  label.hidden = !tag;
   const answer = el("div", "answer pending");
   const waiting = el("span", "waiting");
   waiting.setAttribute("role", "status");
-  reply.append(answer);
+  reply.append(label, answer);
   turn.append(logo, reply);
   $("messages").append(turn);
   return {
-    waiting() {
+    waiting(text) {
       if (!answer.childNodes.length) {
         answer.append(waiting);
-        waiting.textContent = "로컬 모델을 준비하고 있어요. 처음에는 1분 정도 걸릴 수 있어요.";
       }
+      waiting.textContent = text;
     },
     append(text) {
       if (!text) return;
@@ -297,6 +301,7 @@ function newChat() {
 }
 function startChat(projectId) {
   if (busy()) return;
+  models.resetRemote();
   features.stopSpeech();
   switchDraft(null, projectId);
   projects.activate(projectId);
@@ -328,7 +333,7 @@ function showTranscript(chat) {
       const previous = chat.messages[index - 1];
       const pair = previous?.role === "user" ?
         {chat_id:chat.id, index, question:previous.content} : null;
-      makeReply().finish(m.content, m.sources, null, pair);
+      makeReply(m.model_tag).finish(m.content, m.sources, null, pair);
     }
   }
   notice();
@@ -344,6 +349,7 @@ async function openChat(id, term = "") {
   resizeInput();
   try {
     const chat = await request("chats/" + id);
+    models.resetRemote();
     showTranscript(chat);
     if (term) revealMatch(chat, term);
     if (chat.archived) toast("메시지를 보내면 최근 대화로 복원돼요.");
@@ -409,10 +415,12 @@ async function submit(event) {
   if (state.request) return state.request.abort();
   const message = input.value.trim();
   if (!message || state.loading || state.voiceBusy) return;
+  const selection = await models.confirm(message);
+  if (!selection || input.value.trim() !== message || state.loading || state.request) return;
   features.stopSpeech();
   const controller = new AbortController();
-  const data = {chat_id:state.current, project_id:state.projectId, message,
-    use_docs:$("use-docs").getAttribute("aria-pressed") === "true"};
+  const data = {chat_id:state.current, project_id:state.projectId, message, ...selection,
+    use_docs:!selection.remote && $("use-docs").getAttribute("aria-pressed") === "true"};
   const originalTitle = $("chat-title").textContent;
   let text = "", sources = [], started = false, complete = false, memory;
   const before = $("messages").childElementCount;
@@ -421,8 +429,12 @@ async function submit(event) {
   setRequest(controller);
   showChat(state.current, state.current ? originalTitle : Array.from(message.replace(/\s+/g, " ")).slice(0, 40).join(""));
   userMessage(message);
-  const reply = makeReply();
-  const startupTimer = setTimeout(reply.waiting, 3000);
+  const reply = makeReply(models.tag());
+  const clock = performance.now();
+  const startupTimer = setInterval(() => {
+    const elapsed = Math.floor((performance.now() - clock) / 1000);
+    reply.waiting(models.progress() + " · " + elapsed + "초");
+  }, 1000);
   jump();
   try {
     const response = await request("chat", "POST", data, controller.signal);
@@ -437,6 +449,7 @@ async function submit(event) {
         refresh("chats").catch(error => notice(error.message));
       }
       if (event.type === "token") {
+        clearInterval(startupTimer);
         const following = atBottom();
         text += event.text;
         reply.append(event.text);
@@ -463,7 +476,7 @@ async function submit(event) {
       text = (text + (controller.signal.aborted ? " [응답 중지]" : " [응답 실패]")).trim();
     }
   } finally {
-    clearTimeout(startupTimer);
+    clearInterval(startupTimer);
     const following = atBottom();
     if (started) {
       const pair = {chat_id:state.current, index:before + 1, question:message};
@@ -482,12 +495,6 @@ input.onkeydown = event => {
     if (!state.request) $("composer").requestSubmit();
   }
 };
-document.querySelectorAll("#starters button").forEach(button => button.onclick = () => {
-  input.value = button.dataset.text + "\n" + input.value;
-  input.value = input.value.slice(0, input.maxLength);
-  resizeInput();
-  input.focus();
-});
 $("use-docs").onclick = () => {
   const button = $("use-docs");
   const enabled = button.getAttribute("aria-pressed") !== "true";

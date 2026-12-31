@@ -1,7 +1,7 @@
 """Loopback-only HTTP API and static web client."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 import json
 import logging
 import os
@@ -17,11 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from .agent import agent_router
 from .assistant import prepare
+from .cloud import stream_cloud
 from .engine import Engine, ModelError
 from .media import media_router
 from .memory import candidate
 from .notes import notes_router
 from .projects import ChatTarget, Identifier, projects_router
+from .providers import Providers, Remote, previous_turns
 from .revision import revision_router
 from .store import ProjectConflict, Store
 from .training import AdapterEngine, training_router
@@ -39,6 +41,8 @@ class Input(BaseModel):
 class Question(ChatTarget):
     message: str = Field(min_length=1, max_length=4000)
     use_docs: bool = True
+    mode: Literal["fast", "deep"] = "fast"
+    remote: Remote | None = None
 
 
 class ChatUpdate(Input):
@@ -109,7 +113,7 @@ def event(kind, **data):
     return json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n"
 
 
-def create_app(store=None, engine=None):
+def create_app(store=None, engine=None, *, provider_keys=None):
     store = store or load_store(ROOT / "data" / "sua.sqlite3")
     engine = engine or Engine(RUNTIME)
     planner = engine
@@ -126,7 +130,9 @@ def create_app(store=None, engine=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.3.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.4.0")
+    providers = Providers(provider_keys)
+    app.include_router(providers.router(engine))
     app.include_router(projects_router(store, generating))
     app.include_router(notes_router(store))
     app.include_router(revision_router(engine, generating))
@@ -201,6 +207,12 @@ def create_app(store=None, engine=None):
     def fork_chat(chat_id: str, item: ChatFork):
         return store.fork_chat(chat_id, **item.model_dump(exclude_unset=True))
 
+    @app.get("/api/chats/{chat_id}/external-context")
+    def external_context(chat_id: Identifier):
+        history = store.chat(chat_id)["messages"]
+        tag = history[-1].get("model_tag") if history else None
+        return dict(model_tag=tag, history_length=len(history), turns=previous_turns(history, tag))
+
     app.get("/api/settings")(store.settings)
     app.get("/api/chats/{chat_id}")(store.chat)
     app.get("/api/memories")(store.memories)
@@ -234,44 +246,81 @@ def create_app(store=None, engine=None):
     async def chat(item: Question, request: Request):
         if generating.locked():
             raise HTTPException(409, "다른 대화에 답변 중입니다. 잠시 후 다시 시도해 주세요.")
-        if not engine.ready:
+        if not item.remote and not engine.ready:
             raise HTTPException(503, "모델을 설치하려면 setup.cmd를 실행해 주세요.")
         if "\x00" in item.message:
             raise HTTPException(400, "메시지에 잘못된 문자가 있습니다.")
         current, project = item.resolve(store)
         history = current["messages"] if current else []
-        settings = store.settings()
-        if project:
-            settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
+        remote = item.remote
+        selected = engine
+        if remote:
+            if item.mode != "fast":
+                raise HTTPException(422, "심층 사고는 로컬 모델에서 선택해 주세요.")
+            key = providers.authorize(remote)
+            outgoing = remote.messages(item.message, history)
+            tag = remote.tag
+        else:
+            if item.mode == "deep":
+                if not getattr(engine, "deep_ready", False):
+                    raise HTTPException(422, "현재 로컬 모델은 심층 사고를 지원하지 않아요.")
+                selected = engine.for_mode(item.mode)
+            tag = "local:" + item.mode
+            settings = store.settings()
+            if project:
+                settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
         await generating.acquire()
+
+        async def local_input():
+            matches = []
+            if item.use_docs and needs_documents(item.message):
+                if project:
+                    matches = await asyncio.to_thread(store.search, item.message, document_ids=project["document_ids"])
+                elif store.documents():
+                    matches = await asyncio.to_thread(store.search, item.message)
+            await selected.ensure()
+            memories = store.memories() if settings["use_memories"] else []
+            return await prepare(selected, item.message, history, memories, matches, settings)
 
         async def reply():
             chat_id, sources, output = None, [], []
             try:
-                matches = []
-                if item.use_docs and needs_documents(item.message):
-                    if project:
-                        matches = await asyncio.to_thread(store.search, item.message, document_ids=project["document_ids"])
-                    elif store.documents():
-                        matches = await asyncio.to_thread(store.search, item.message)
-                await engine.ensure()
-                memories = store.memories() if settings["use_memories"] else []
-                messages, sources = await prepare(engine, item.message, history, memories, matches, settings)
-                if await request.is_disconnected():
-                    return
-                chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40], item.project_id)["id"]
-                store.add_message(chat_id, "user", item.message)
-                yield event("start", chat_id=chat_id, sources=sources)
-                async for text in engine.stream(messages):
+                if remote:
+                    stream = stream_cloud(remote.provider, remote.model, key, outgoing)
+                else:
+                    messages, sources = await local_input()
+                    stream = selected.stream(messages)
+                async with aclosing(stream):
                     if await request.is_disconnected():
                         return
-                    output.append(text)
-                    yield event("token", text=text)
+                    # Authentication errors must leave the prompt editable and
+                    # avoid creating an empty transcript or a spurious turn.
+                    first = ""
+                    if remote:
+                        async for chunk in stream:
+                            first += chunk
+                            if first.strip():
+                                break
+                        if not first.strip():
+                            raise ModelError("외부 모델에서 답변을 받지 못했어요.")
+                    if await request.is_disconnected():
+                        return
+                    chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40], item.project_id)["id"]
+                    store.add_message(chat_id, "user", item.message)
+                    yield event("start", chat_id=chat_id, sources=sources, model_tag=tag)
+                    if first:
+                        output.append(first)
+                        yield event("token", text=first)
+                    async for text in stream:
+                        if await request.is_disconnected():
+                            return
+                        output.append(text)
+                        yield event("token", text=text)
                 if not "".join(output).strip():
                     raise ModelError("빈 답변을 받았습니다. 질문을 바꾸어 다시 시도해 주세요.")
-                store.add_message(chat_id, "assistant", "".join(output), sources)
+                store.add_message(chat_id, "assistant", "".join(output), sources, model_tag=tag)
                 chat_id = None
-                yield event("done", **learn(store, item.message, settings["memory_mode"]))
+                yield event("done", **({} if remote else learn(store, item.message, settings["memory_mode"])))
             except Exception as error:
                 LOG.warning("응답 실패 (%s)", type(error).__name__)
                 detail = str(error) if isinstance(error, ModelError) else "로컬 모델 응답에 실패했습니다. 다시 시도해 주세요."

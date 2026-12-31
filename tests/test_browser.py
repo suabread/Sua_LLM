@@ -44,7 +44,7 @@ class BrowserEngine:
 
 
 @unittest.skipUnless(os.getenv("SUA_BROWSER_TEST") == "1", "Set SUA_BROWSER_TEST=1 to run Chrome")
-class BrowserTest(unittest.TestCase):
+class BrowserFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Keep Playwright out of the default installation and test discovery.
@@ -110,6 +110,8 @@ class BrowserTest(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+
+class BrowserTest(BrowserFixture):
     def answered(self, number):
         self.expect(self.answers.last).to_have_text(f"모의 답변 {number}")
         self.expect(self.loc("#send")).to_be_disabled()
