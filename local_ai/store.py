@@ -7,7 +7,7 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -29,9 +29,14 @@ BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    instructions TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL,
-    pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
@@ -46,6 +51,12 @@ CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, digest BLOB NOT NULL UNIQUE,
     chunks INTEGER NOT NULL, model TEXT
 );
+CREATE TABLE IF NOT EXISTS project_documents (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    PRIMARY KEY (project_id, doc_id)
+);
+CREATE INDEX IF NOT EXISTS projects_by_doc ON project_documents(doc_id);
 CREATE TABLE IF NOT EXISTS chunks (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -65,25 +76,64 @@ CREATE INDEX IF NOT EXISTS sources_by_message ON sources(message_id);
 """
 
 
+class ProjectConflict(ValueError):
+    """The form was opened against a different project revision."""
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _metadata(row):
-    return dict(id=row["id"], title=row["title"], updated_at=row["updated_at"],
-                pinned=bool(row["pinned"]), archived=bool(row["archived"]))
+def _next_update(previous):
+    # updated_at doubles as a revision token. Clocks can tick coarsely or go back.
+    after = datetime.fromisoformat(previous) + timedelta(microseconds=1)
+    return max(datetime.now(timezone.utc), after).isoformat()
 
 
-def _chat_row(db, chat_id):
-    row = db.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+def _project_row(db, project_id):
+    row = db.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
     if row is None:
-        raise KeyError(chat_id)
+        raise KeyError(project_id)
     return row
 
 
-def _insert_chat(db, title):
+def _project_data(db, row):
+    ids = db.execute("SELECT doc_id FROM project_documents WHERE project_id=? ORDER BY rowid",
+                     (row["id"],))
+    return dict(row, document_ids=[doc_id for (doc_id,) in ids])
+
+
+def _check_project(db, project_id, expected_updated_at):
+    current = _project_row(db, project_id)
+    if current["updated_at"] != expected_updated_at:
+        raise ProjectConflict("프로젝트가 변경되었습니다. 최신 내용을 확인해 주세요.")
+    return current
+
+
+def _metadata(row):
+    item = dict(id=row["id"], title=row["title"], updated_at=row["updated_at"],
+                pinned=bool(row["pinned"]), archived=bool(row["archived"]))
+    if row["project_id"] is not None:
+        item["project_id"] = row["project_id"]
+    return item
+
+
+def _chat_row(db, chat_id, expected_project_id=...):
+    row = db.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+    if row is None:
+        raise KeyError(chat_id)
+    # An explicit None checks for a general chat. Older callers omit the check.
+    if expected_project_id is not ... and row["project_id"] != expected_project_id:
+        raise ProjectConflict("대화의 프로젝트가 바뀌었습니다. 대화를 다시 열어 주세요.")
+    return row
+
+
+def _insert_chat(db, title, project_id):
+    if project_id is not None:
+        _project_row(db, project_id)
     chat_id = uuid4().hex
-    db.execute("INSERT INTO chats(id,title,updated_at) VALUES (?,?,?)", (chat_id, title, _now()))
+    db.execute("INSERT INTO chats(id,title,updated_at,project_id) VALUES (?,?,?,?)",
+               (chat_id, title, _now(), project_id))
     return chat_id
 
 
@@ -96,6 +146,34 @@ def _text(value, label, maximum):
     if "\x00" in value or re.search(r"[\ud800-\udfff]", value):
         raise ValueError("텍스트를 읽을 수 없습니다. 인코딩을 확인해 주세요.")
     return value
+
+
+def _save_project(db, project_id, name, instructions, document_ids, previous=None):
+    name = unicodedata.normalize("NFC", _text(name, "프로젝트 이름", 60))
+    if not isinstance(instructions, str):
+        raise ValueError("프로젝트 지침은 텍스트로 입력해 주세요.")
+    instructions = _text(instructions, "프로젝트 지침", 1200) if instructions.strip() else ""
+    if (not isinstance(document_ids, (list, tuple)) or len(document_ids) > 128
+            or not all(isinstance(doc_id, str) and doc_id for doc_id in document_ids)
+            or len(set(document_ids)) != len(document_ids)):
+        raise ValueError("중복 없이 문서를 선택해 주세요.")
+    if document_ids:
+        existing = {row[0] for row in db.execute("SELECT id FROM documents")}
+        for doc_id in document_ids:
+            if doc_id not in existing:
+                raise KeyError(doc_id)
+    if db.execute("SELECT 1 FROM projects WHERE name=? AND id<>?", (name, project_id)).fetchone():
+        raise ValueError("같은 이름의 프로젝트가 이미 있습니다.")
+    if previous is None:
+        db.execute("INSERT INTO projects(id, name, instructions, updated_at) VALUES (?,?,?,?)",
+                   (project_id, name, instructions, _now()))
+    else:
+        db.execute("UPDATE projects SET name=?, instructions=?, updated_at=? WHERE id=?",
+                   (name, instructions, _next_update(previous["updated_at"]), project_id))
+        db.execute("DELETE FROM project_documents WHERE project_id=?", (project_id,))
+    db.executemany("INSERT INTO project_documents(project_id, doc_id) VALUES (?,?)",
+                   [(project_id, doc_id) for doc_id in document_ids])
+    return _project_data(db, _project_row(db, project_id))
 
 
 def _chunks(text):
@@ -157,6 +235,9 @@ class Store:
                 db.execute("ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
             if "archived" not in columns:
                 db.execute("ALTER TABLE chats ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            if "project_id" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL")
+            db.execute("CREATE INDEX IF NOT EXISTS chats_by_project ON chats(project_id)")
             if "ordinal" not in {row["name"] for row in db.execute("PRAGMA table_info(sources)")}:
                 db.execute("ALTER TABLE sources ADD COLUMN ordinal INTEGER")
                 db.execute("""UPDATE sources SET ordinal = (
@@ -206,6 +287,31 @@ class Store:
                        (json.dumps(values, ensure_ascii=False),))
         return values
 
+    def projects(self):
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM projects ORDER BY updated_at DESC, rowid DESC")
+            return [_project_data(db, row) for row in rows]
+
+    def project(self, project_id):
+        with self._db() as db:
+            return _project_data(db, _project_row(db, project_id))
+
+    def create_project(self, name, instructions, document_ids):
+        with self._db(write=True) as db:
+            if db.execute("SELECT count(*) FROM projects").fetchone()[0] >= 32:
+                raise ValueError("프로젝트는 최대 32개까지 저장할 수 있습니다.")
+            return _save_project(db, uuid4().hex, name, instructions, document_ids)
+
+    def update_project(self, project_id, name, instructions, document_ids, expected_updated_at):
+        with self._db(write=True) as db:
+            previous = _check_project(db, project_id, expected_updated_at)
+            return _save_project(db, project_id, name, instructions, document_ids, previous)
+
+    def delete_project(self, project_id, expected_updated_at):
+        with self._db(write=True) as db:
+            _check_project(db, project_id, expected_updated_at)
+            db.execute("DELETE FROM projects WHERE id=?", (project_id,))
+
     def chats(self, q: str = ""):
         if not q.strip():
             rows = self._rows("SELECT * FROM chats ORDER BY pinned DESC, updated_at DESC, rowid DESC")
@@ -236,11 +342,19 @@ class Store:
                 results.append(item)
         return results
 
-    def create_chat(self, title):
+    def create_chat(self, title, project_id=None):
         title = _text(title, "대화 제목", 120)
         with self._db(write=True) as db:
-            chat_id = _insert_chat(db, title)
+            chat_id = _insert_chat(db, title, project_id)
             return dict(_metadata(_chat_row(db, chat_id)), messages=[])
+
+    def move_chat(self, chat_id, project_id, *, expected_project_id=...):
+        with self._db(write=True) as db:
+            _chat_row(db, chat_id, expected_project_id)
+            if project_id is not None:
+                _project_row(db, project_id)
+            db.execute("UPDATE chats SET project_id=? WHERE id=?", (project_id, chat_id))
+            return _metadata(_chat_row(db, chat_id))
 
     def update_chat(self, chat_id, *, title=None, pinned=None, archived=None):
         if pinned and archived:
@@ -258,11 +372,11 @@ class Store:
                        (title, pinned, archived, chat_id))
             return _metadata(_chat_row(db, chat_id))
 
-    def fork_chat(self, chat_id, count):
+    def fork_chat(self, chat_id, count, *, project_id=...):
         if type(count) is not int or count < 0 or count % 2:
             raise ValueError("질문과 답변 한 쌍을 기준으로 분기해 주세요.")
         with self._db(write=True) as db:
-            original = _chat_row(db, chat_id)
+            original = _chat_row(db, chat_id, project_id)
             if count > db.execute("SELECT count(*) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()[0]:
                 raise ValueError("분기 위치가 대화 범위를 벗어났습니다.")
             # Put the number first so even truncated sidebar labels are distinct.
@@ -271,7 +385,7 @@ class Store:
             number = 1
             while (label := f"분기 {number} · {title}"[:120].rstrip()) in used:
                 number += 1
-            branch = _insert_chat(db, label)
+            branch = _insert_chat(db, label, original["project_id"])
             rows = db.execute("SELECT id, role FROM messages WHERE chat_id=? ORDER BY id LIMIT ?",
                               (chat_id, count))
             for index, row in enumerate(rows):
@@ -407,11 +521,25 @@ class Store:
         return dict(id=doc_id, name=name, chunks=len(parts))
 
     def delete_document(self, doc_id):
-        self._delete("documents", doc_id)
+        with self._db(write=True) as db:
+            linked = db.execute("""
+                SELECT p.id, p.updated_at FROM projects p JOIN project_documents pd ON p.id=pd.project_id
+                WHERE pd.doc_id=?
+            """, (doc_id,)).fetchall()
+            if not db.execute("DELETE FROM documents WHERE id=?", (doc_id,)).rowcount:
+                raise KeyError(doc_id)
+            # Cascading link removal also invalidates open project edit forms.
+            db.executemany("UPDATE projects SET updated_at=? WHERE id=?",
+                           [(_next_update(stamp), project_id) for project_id, stamp in linked])
 
-    def search(self, query, limit=4):
+    def search(self, query, limit=4, *, document_ids=None):
         if not query.strip() or limit <= 0:
             return []
+        # Exclude unrelated chunks before the keyword limit and semantic cutoff.
+        ids = () if document_ids is None else tuple(document_ids)
+        if document_ids is not None and not ids:
+            return []
+        scope = " AND c.doc_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
         words = list(dict.fromkeys(_terms(query)))[:64]
         if not words:
             return []
@@ -420,17 +548,18 @@ class Store:
         scores = {}
         with self._db() as db:
             if match:
-                rows = db.execute("SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rank LIMIT ?",
-                                  (match, limit * 5))
+                join = " JOIN chunks c ON c.id=terms.rowid" if ids else ""
+                rows = db.execute(f"SELECT terms.rowid FROM terms{join} WHERE terms MATCH ?{scope} ORDER BY rank LIMIT ?",
+                                  (match, *ids, limit * 5))
                 for rank, (chunk_id,) in enumerate(rows):
                     scores[chunk_id] = 1 / (5 + rank)
             if vector is not None:
                 is_e5 = "e5" in self.embed.name.lower()
                 semantic = []
-                for chunk_id, blob, length in db.execute("""
+                for chunk_id, blob, length in db.execute(f"""
                     SELECT c.id, c.vector, length(c.excerpt) FROM chunks c JOIN documents d ON c.doc_id=d.id
-                    WHERE d.model=?
-                """, (self.embed.name,)):
+                    WHERE d.model=?{scope}
+                """, (self.embed.name, *ids)):
                     # Very short greetings score highly even on unrelated E5
                     # queries. Lexical matches are always retained independently.
                     threshold = (0.9 if length < 10 else 0.8) if is_e5 else 0.45

@@ -2,12 +2,14 @@
 
 // Keep each unsent prompt in this page only, including the new-chat composer.
 const drafts = new Map();
-function switchDraft(id) {
-  if (state.current === id) return;
-  if (input.value) drafts.set(state.current, input.value);
-  else drafts.delete(state.current);
-  input.value = drafts.get(id) || "";
-  drafts.delete(id);
+function switchDraft(id, projectId = state.projectId) {
+  const from = state.current ?? "new:" + state.projectId;
+  const to = id ?? "new:" + projectId;
+  if (from === to) return;
+  if (input.value) drafts.set(from, input.value);
+  else drafts.delete(from);
+  input.value = drafts.get(to) || "";
+  drafts.delete(to);
 }
 
 let archivedView = false;
@@ -88,7 +90,8 @@ function renderChats() {
   archiveButton.title = archivedView ? "최근 대화로 돌아가기" : "보관된 대화";
   archiveButton.setAttribute("aria-label", archiveButton.title);
   $("history-title").textContent = archivedView ? "보관된 대화" : "최근 대화";
-  const visible = (matches || state.chats).filter(chat => Boolean(chat.archived) === archivedView);
+  const visible = (matches || state.chats).filter(chat =>
+    (chat.project_id ?? null) === state.projectId && Boolean(chat.archived) === archivedView);
   const list = document.createDocumentFragment();
   const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
   const today = day(new Date());
@@ -211,6 +214,7 @@ function chatOptions(chat, button) {
       toast(chat.pinned ? "고정을 해제했어요." : "최근 대화 상단에 고정했어요.");
     },
     "rename-chat": () => renameChat(chat),
+    "move-chat": () => projects.move(chat),
     "export-chat": () => downloadChat(chat.id),
     "archive-chat": async () => {
       await changeChat(chat, {archived:!chat.archived});
@@ -253,7 +257,7 @@ async function branch(count, question) {
   state.loading = true;
   resizeInput();
   try {
-    const chat = await request("chats/" + state.current + "/fork", "POST", {count});
+    const chat = await request("chats/" + state.current + "/fork", "POST", {count, project_id:state.projectId});
     resetHistory();
     showTranscript(chat);
     toast("원본을 남기고 새 대화로 이어가요.");

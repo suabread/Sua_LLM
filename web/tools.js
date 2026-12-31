@@ -136,7 +136,7 @@ const features = (() => {
     $("execute-task").disabled = $("cancel-task").disabled = agent.querySelector(".dismiss").disabled = true;
     $("execute-task").textContent = "실행 중…";
     try {
-      const result = await request("execute", "POST", {id, chat_id:state.current});
+      const result = await request("execute", "POST", {id, chat_id:state.current, project_id:state.projectId});
       refresh("documents").catch(error => notice(error.message));
       showResults(result.results);
       taskPage("task-output", "작업 결과");

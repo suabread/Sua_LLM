@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .assistant import safe_text
+from .projects import ChatTarget
 from .tools import TOOLS, Toolbox
 
 
@@ -18,10 +19,8 @@ class RequestPlan(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
 
 
-class Execute(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Execute(ChatTarget):
     id: str = Field(min_length=20, max_length=80)
-    chat_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
 
 
 SCHEMA = {
@@ -116,11 +115,12 @@ def agent_router(store, engine, busy):
         if busy.locked():
             raise HTTPException(409, "다른 작업을 마친 뒤 시도해 주세요.")
         async with busy:
+            current, _ = item.resolve(store)
             plan = pending.pop(item.id, None)
             if not plan or plan[0] < time.monotonic():
                 raise HTTPException(409, "만료되었거나 처리된 계획입니다. 다시 요청해 주세요.")
             _, message, steps = plan
-            chat = store.chat(item.chat_id) if item.chat_id else store.create_chat("작업 · " + message[:38])
+            chat = current or store.create_chat("작업 · " + message[:38], item.project_id)
             cid = chat["id"]
             results = []
             for step in steps:

@@ -21,8 +21,9 @@ from .engine import Engine, ModelError
 from .media import media_router
 from .memory import candidate
 from .notes import notes_router
+from .projects import ChatTarget, Identifier, projects_router
 from .revision import revision_router
-from .store import Store
+from .store import ProjectConflict, Store
 from .training import AdapterEngine, training_router
 
 
@@ -35,9 +36,8 @@ class Input(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
 
-class Question(Input):
+class Question(ChatTarget):
     message: str = Field(min_length=1, max_length=4000)
-    chat_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
     use_docs: bool = True
 
 
@@ -49,6 +49,7 @@ class ChatUpdate(Input):
 
 class ChatFork(Input):
     count: int = Field(ge=0, multiple_of=2, strict=True)
+    project_id: Identifier | None = None
 
 
 class Memory(Input):
@@ -125,7 +126,8 @@ def create_app(store=None, engine=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.2.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.3.0")
+    app.include_router(projects_router(store, generating))
     app.include_router(notes_router(store))
     app.include_router(revision_router(engine, generating))
     app.include_router(agent_router(store, planner, generating))
@@ -164,6 +166,10 @@ def create_app(store=None, engine=None):
     async def missing(request, error):
         return JSONResponse({"detail": "해당 항목을 찾을 수 없습니다."}, 404)
 
+    @app.exception_handler(ProjectConflict)
+    async def stale(request, error):
+        return JSONResponse({"detail": str(error)}, 409)
+
     @app.exception_handler(ValueError)
     async def bad_value(request, error):
         return JSONResponse({"detail": str(error)}, 400)
@@ -193,7 +199,7 @@ def create_app(store=None, engine=None):
 
     @app.post("/api/chats/{chat_id}/fork")
     def fork_chat(chat_id: str, item: ChatFork):
-        return store.fork_chat(chat_id, item.count)
+        return store.fork_chat(chat_id, **item.model_dump(exclude_unset=True))
 
     app.get("/api/settings")(store.settings)
     app.get("/api/chats/{chat_id}")(store.chat)
@@ -232,22 +238,28 @@ def create_app(store=None, engine=None):
             raise HTTPException(503, "모델을 설치하려면 setup.cmd를 실행해 주세요.")
         if "\x00" in item.message:
             raise HTTPException(400, "메시지에 잘못된 문자가 있습니다.")
-        history = store.chat(item.chat_id)["messages"] if item.chat_id else []
+        current, project = item.resolve(store)
+        history = current["messages"] if current else []
         settings = store.settings()
+        if project:
+            settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
         await generating.acquire()
 
         async def reply():
             chat_id, sources, output = None, [], []
             try:
                 matches = []
-                if item.use_docs and needs_documents(item.message) and store.documents():
-                    matches = await asyncio.to_thread(store.search, item.message)
+                if item.use_docs and needs_documents(item.message):
+                    if project:
+                        matches = await asyncio.to_thread(store.search, item.message, document_ids=project["document_ids"])
+                    elif store.documents():
+                        matches = await asyncio.to_thread(store.search, item.message)
                 await engine.ensure()
                 memories = store.memories() if settings["use_memories"] else []
                 messages, sources = await prepare(engine, item.message, history, memories, matches, settings)
                 if await request.is_disconnected():
                     return
-                chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40])["id"]
+                chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40], item.project_id)["id"]
                 store.add_message(chat_id, "user", item.message)
                 yield event("start", chat_id=chat_id, sources=sources)
                 async for text in engine.stream(messages):

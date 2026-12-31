@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const input = $("prompt"), thread = $("thread"), send = $("send");
 const mobile = matchMedia("(max-width: 800px)");
 const compactSplit = matchMedia("(max-width: 1340px)");
-const state = {chats: [], documents: [], memories: [], current: null, request: null, loading: false};
+const state = {chats: [], documents: [], memories: [], current: null, projectId: null, request: null, loading: false};
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -293,9 +293,13 @@ function busy() {
   return Boolean(state.request || state.loading);
 }
 function newChat() {
+  startChat(state.projectId);
+}
+function startChat(projectId) {
   if (busy()) return;
   features.stopSpeech();
-  switchDraft(null);
+  switchDraft(null, projectId);
+  projects.activate(projectId);
   state.current = null;
   $("messages").replaceChildren();
   $("workspace").classList.add("welcome");
@@ -310,6 +314,10 @@ function newChat() {
 $("new-chat").onclick = newChat;
 
 function showTranscript(chat) {
+  if ((chat.project_id ?? null) !== state.projectId) {
+    refresh("chats").catch(error => notice(error.message));
+    throw new Error("대화의 프로젝트가 바뀌었어요. 새 위치에서 다시 열어 주세요.");
+  }
   CSS.highlights?.delete("sua-search");
   features.stopSpeech();
   switchDraft(chat.id);
@@ -403,7 +411,8 @@ async function submit(event) {
   if (!message || state.loading || state.voiceBusy) return;
   features.stopSpeech();
   const controller = new AbortController();
-  const data = {chat_id:state.current, message, use_docs:$("use-docs").getAttribute("aria-pressed") === "true"};
+  const data = {chat_id:state.current, project_id:state.projectId, message,
+    use_docs:$("use-docs").getAttribute("aria-pressed") === "true"};
   const originalTitle = $("chat-title").textContent;
   let text = "", sources = [], started = false, complete = false, memory;
   const before = $("messages").childElementCount;
@@ -483,7 +492,7 @@ $("use-docs").onclick = () => {
   const button = $("use-docs");
   const enabled = button.getAttribute("aria-pressed") !== "true";
   button.setAttribute("aria-pressed", String(enabled));
-  toast(enabled ? "보관함에서 관련 문서를 찾아요." : "보관함에서 문서를 검색하지 않아요.");
+  toast(enabled ? projects.searchHint() : "문서를 검색하지 않아요.");
 };
 
 function showMemoryCard(reply, memory) {
@@ -622,6 +631,7 @@ function confirmRemoval(kind, item, label) {
         drafts.delete(item.id);
       }
       if (kind === "documents") {
+        projects.reload().catch(error => notice(error.message));
         for (const node of $("messages").querySelectorAll(".source")) {
           if (node.dataset.docId !== item.id) continue;
           const details = node.parentElement;
@@ -671,6 +681,11 @@ function openLibrary(kind) {
   $("library-description").textContent = docs
     ? "파일을 열거나 내용을 붙여 넣으세요. 문서 참조를 켜면 저장한 문서에서 관련 내용을 찾아요. 최대 128개까지 저장할 수 있어요."
     : "취향이나 정보를 최대 12개까지 저장할 수 있어요. 답변에 기억을 활용할지는 수아 설정에서 선택하세요.";
+  if (state.projectId) {
+    $("library-description").textContent = docs
+      ? "일반 대화와 공유하는 보관함입니다. 새 문서를 이 프로젝트에서 사용하려면 저장한 뒤 프로젝트 설정에서 선택하세요. 문서를 삭제하면 모든 프로젝트에서 사라집니다."
+      : "일반 대화에서 사용할 개인 기억을 관리합니다. 프로젝트 대화는 개인 기억을 읽거나 새로 저장하지 않아요.";
+  }
   $("file-options").hidden = !docs;
   $("doc-name").required = docs;
   $("add-item").reset();

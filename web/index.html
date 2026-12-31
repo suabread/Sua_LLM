@@ -11,11 +11,13 @@
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/markdown.css">
   <link rel="stylesheet" href="/assets/notes.css">
+  <link rel="stylesheet" href="/assets/projects.css">
   <script src="/assets/markdown.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/tools.js" defer></script>
   <script src="/assets/conversations.js" defer></script>
   <script src="/assets/notes.js" defer></script>
+  <script src="/assets/projects.js" defer></script>
 </head>
 <body>
   <svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -77,6 +79,8 @@
       <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12C7 2 17 2 22 12 17 22 7 22 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
       <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></symbol>
       <symbol id="spark" viewBox="0 0 24 24"><path d="M10 4c.8 6 2 7.2 8 8-6 .8-7.2 2-8 8-.8-6-2-7.2-8-8 6-.8 7.2-2 8-8ZM19 2v6m-3-3h6m-2 11v4m-2-2h4"/></symbol>
+      <symbol id="project" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18M7 14h4"/></symbol>
+      <symbol id="move" viewBox="0 0 24 24"><path d="M21 10V8a2 2 0 0 0-2-2h-7l-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m2-5h10m-4-4 4 4-4 4"/></symbol>
     </defs>
   </svg>
   <aside id="sidebar" aria-label="대화 탐색">
@@ -86,11 +90,16 @@
     </div>
     <button id="new-chat" class="primary" title="새 대화 (Ctrl + K)"><svg><use href="#new"/></svg>새 대화<kbd>Ctrl K</kbd></button>
     <nav aria-label="개인 자료">
+      <button id="open-projects" aria-haspopup="dialog"><svg><use href="#project"/></svg>프로젝트<span id="project-count"></span></button>
       <button id="open-notes" aria-haspopup="dialog"><svg><use href="#notepad"/></svg>작업 노트</button>
       <button id="open-memories"><svg><use href="#memory"/></svg>내 기억<span id="memory-count"></span></button>
       <button id="open-documents"><svg><use href="#folder"/></svg>문서 보관함<span id="document-count"></span></button>
       <button id="open-settings" aria-haspopup="dialog"><svg><use href="#adjust"/></svg>수아 설정</button>
     </nav>
+    <div id="project-scope" hidden>
+      <button id="edit-current-project" title="프로젝트 설정" aria-label="프로젝트 설정"><svg><use href="#project"/></svg><span></span><svg><use href="#adjust"/></svg></button>
+      <button id="leave-project" class="icon small" title="일반 대화로 돌아가기" aria-label="일반 대화로 돌아가기"><svg><use href="#close"/></svg></button>
+    </div>
     <div class="history-heading">
       <h2 id="history-title">최근 대화</h2>
       <button id="toggle-search" class="icon small" aria-label="대화 검색" title="대화 검색 (Ctrl + Shift + F)" aria-expanded="false" aria-controls="search-box"><svg><use href="#search"/></svg></button>
@@ -108,6 +117,7 @@
   <main id="workspace" class="welcome">
     <header>
       <button id="expand" class="icon" title="사이드바 열기" aria-label="사이드바 열기"><svg><use href="#panel"/></svg></button>
+      <button id="project-indicator" aria-label="프로젝트 전환" aria-haspopup="dialog" hidden><svg><use href="#project"/></svg><span></span></button>
       <h1 id="chat-title">새 대화</h1>
       <button id="current-options" class="icon small" title="대화 관리" aria-label="현재 대화 관리" aria-controls="chat-options" aria-expanded="false" hidden><svg><use href="#dots"/></svg></button>
       <button id="quick-new" class="icon" title="새 대화" aria-label="새 대화"><svg><use href="#new"/></svg></button>
@@ -121,6 +131,7 @@
       <div id="greeting">
         <svg class="mark" aria-hidden="true"><use href="#brand"/></svg>
         <h2>무엇을 도와드릴까요?</h2>
+        <p id="project-summary" hidden></p>
       </div>
       <div id="notice" role="alert" hidden></div>
       <form id="composer">
@@ -145,6 +156,47 @@
     </div>
     <footer>수아는 실수할 수 있어요. 중요한 정보는 다시 확인해 주세요.</footer>
   </main>
+  <dialog id="project-picker" aria-labelledby="project-picker-title">
+    <div class="dialog-head"><h2 id="project-picker-title">프로젝트</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>관련 대화를 한곳에 모으고, 프로젝트마다 답변 지침과 참고 문서를 정하세요.</p>
+    <div class="projects-top">
+      <button id="all-chats" class="secondary"><svg><use href="#chat"/></svg>일반 대화</button>
+      <button id="new-project" class="primary"><svg><use href="#plus"/></svg>새 프로젝트</button>
+    </div>
+    <div id="project-list"></div>
+    <div id="picker-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="project-editor" aria-labelledby="project-form-title">
+    <div class="dialog-head"><h2 id="project-form-title">새 프로젝트</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <form id="project-form">
+      <label class="project-label" for="project-name">프로젝트 이름</label>
+      <input id="project-name" maxlength="60" autocomplete="off" required placeholder="예시) 독서 모임">
+      <label class="project-label" for="project-instructions">답변 지침</label>
+      <textarea id="project-instructions" maxlength="1200" rows="3" placeholder="예시) 회의 결과를 결정 사항과 다음 할 일로 나눠 줘."></textarea>
+      <p>개인 기억과 개인 맞춤 지침은 사용하지 않아요. 말투와 답변 길이는 수아 설정을 따릅니다.</p>
+      <div class="project-label">참고 문서<span id="chosen-count"></span></div>
+      <p>문서 보관함에서 선택한 자료만 검색합니다. 선택하지 않으면 문서를 검색하지 않아요.</p>
+      <input type="search" id="project-doc-search" aria-label="참고 문서 검색" placeholder="문서 이름 검색" autocomplete="off">
+      <div id="project-documents"></div>
+      <div id="project-error" class="error" role="alert" hidden></div>
+      <div class="form-actions">
+        <button id="delete-project" type="button" hidden>프로젝트 삭제</button>
+        <button class="secondary dismiss" type="button">취소</button>
+        <button class="primary" id="save-project" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="move-project" aria-labelledby="move-heading">
+    <div class="dialog-head"><h2 id="move-heading">대화 이동</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>기존 메시지와 출처는 함께 이동합니다. 다음 질문부터 새 위치의 지침과 참고 문서를 사용해요.</p>
+    <div id="destinations"></div>
+    <div id="move-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="remove-project" aria-labelledby="remove-heading">
+    <h2 id="remove-heading">프로젝트를 삭제할까요?</h2>
+    <p id="remove-description"></p>
+    <form method="dialog" class="form-actions"><button class="secondary" value="cancel" autofocus>취소</button><button class="primary danger" value="delete">프로젝트 삭제</button></form>
+  </dialog>
   <aside id="notebook" aria-label="작업 노트 편집기" hidden>
     <div class="note-bar">
       <button id="browse-notes" title="노트 목록" aria-haspopup="dialog"><svg><use href="#notepad"/></svg>작업 노트</button>
@@ -229,6 +281,7 @@
   <div id="chat-options" class="popup" popover aria-label="대화 관리" role="group">
     <button id="pin-chat"><svg><use href="#pin"/></svg><span>상단 고정</span></button>
     <button id="rename-chat"><svg><use href="#pen"/></svg>제목 변경</button>
+    <button id="move-chat"><svg><use href="#move"/></svg>대화 이동</button>
     <button id="export-chat"><svg><use href="#download"/></svg>Markdown 저장</button>
     <button id="archive-chat"><svg><use href="#archive"/></svg><span>대화 보관</span></button>
     <hr>
