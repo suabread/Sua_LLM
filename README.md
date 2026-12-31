@@ -156,6 +156,8 @@ $env:SUA_BROWSER_TEST = "1"
 
 ### 1.4.0 · 2026-12-31
 
+`codex/sua-local-assistant` · [구현 커밋 90c6358](https://github.com/suabread/Sua_LLM/commit/90c6358ad0250304090ffb311a903f7153e7c758) · [PR #1](https://github.com/suabread/Sua_LLM/pull/1) · [검증 및 작업 기록](WORKLOG.md)
+
 - **입력과 탐색** · 질문 예시 카드와 `/` 검색, 모델 선택창, 심층 사고 전환, 답변별 모델 표시와 응답 대기 시간을 추가했습니다.
 - **로컬 추론** · 기본 Qwen3 8B의 문맥을 8,192에서 16,384토큰으로 늘렸습니다. 긴 대화에서 토큰 수를 확인하는 횟수를 줄이고 후속 질문 및 문서 인용 지침을 보완했습니다.
 - **외부 모델** · GPT·Gemini·Claude의 텍스트 응답 스트리밍과 임시 키 연결, 전송 전 확인, 선택한 문답 미리보기를 추가했습니다. 외부 API의 첫 응답이 실패하면 입력을 복구합니다.
