@@ -32,6 +32,30 @@ def safe_text(text):
     return text.replace("<|", "< |").replace("|>", "| >")
 
 
+def automatic_mode(question, history):
+    """Opt-in, local-only routing. Do not spend a second model call on classification."""
+    text = question.casefold()
+    if re.search(r"검산|방정식|증명해|복잡도|디버깅|리팩터링|\b(?:debug|refactor|traceback)\b", text):
+        return "deep"
+    if re.search(r"코드|함수|알고리즘|프로그래밍|\b(?:code|function)\b|```", text) and re.search(
+            r"분석|검토|최적화|오류|버그|수정|고쳐|구현|작성|\b(?:review|fix|optimize|implement)\b", text):
+        return "deep"
+    # Avoid treating dates and phone numbers in ordinary writing tasks as arithmetic.
+    arithmetic = re.sub(r"\b\d{2,4}[-/]\d{1,4}[-/]\d{1,4}", "", text)
+    if re.search(r"\d\s*[+\-*/×÷=x]\s*\d", arithmetic):
+        return "deep"
+    quantitative = (r"계산|합계|평균|총액|확률|비율|할인|퍼센트|몇\s*(?:개|명|번|조|모둠|자리|시|분|원)"
+                    r"|얼마|씩|\bhow (?:many|much)\b")
+    if re.search(quantitative, text):
+        # A follow-up may change only the units or omit the original values.
+        if re.search(r"\d", text) or any(re.search(r"\d", m["content"]) for m in history[-2:]):
+            return "deep"
+    if re.search(r"\d", arithmetic) and re.search(r"바꾸면|늘어나|늘어났|줄어들|줄었다|숫자만", text):
+        if any(re.search(quantitative, m["content"]) for m in history[-2:]):
+            return "deep"
+    return "fast"
+
+
 def _recent_turns(history):
     # A crash between the two writes can leave an unanswered question.
     window = history[-20:]

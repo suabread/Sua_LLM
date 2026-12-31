@@ -6,15 +6,37 @@ function renderMarkdown(target, text) {
   const result = document.createDocumentFragment();
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
 
+  // Small, display-only subset. If any command is unknown, retain the entire
+  // source including its delimiters instead of producing a partial equation.
+  const symbols = {
+    times:"×", div:"÷", cdot:"·", pm:"±", le:"≤", leq:"≤", ge:"≥", geq:"≥",
+    ne:"≠", neq:"≠", approx:"≈", pi:"π", infty:"∞", "%":"%"
+  };
+  function equation(raw, display) {
+    const value = raw.trim()
+      .replace(/\\([a-zA-Z]+|%)/g, (word, name) => Object.hasOwn(symbols, name) ? symbols[name] : word)
+      .replace(/\^(?:\{([+-]?\d{1,4})\}|(\d)(?!\d))/g, (_, braced, single) =>
+        Array.from(braced || single, c => "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻"["0123456789+-".indexOf(c)]).join(""));
+    if (!/^[a-zA-Z\d\s.,+\-*/%=()<>×÷·±≤≥≠≈π∞⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.test(value)
+        || /[a-zA-Z]{2}/.test(value) || !/[a-zA-Z\dπ∞]/.test(value)
+        || /[.,+\-*/=<>×÷·±≤≥≠≈]$/.test(value)) return null;
+    return el("span", display ? "md-math display" : "md-math", value);
+  }
+
   function inline(node, source) {
     let marker = "", bold = null, from = 0;
     // Consume code spans before looking for emphasis inside them. No recursive
     // parsing, even for unclosed or arbitrarily nested formatting.
-    for (const match of source.matchAll(/\\[\\*_|\x60]|\x60[^\x60]+\x60|\*\*|__/g)) {
+    const tokens = /\\[\\*_|\x60]|\x60[^\x60]+\x60|\$\$[^$\x60]{1,512}\$\$|(?<![\\$])\$[^$\x60]{1,512}\$(?![$\d])|\\\([^\x60]{1,512}?\\\)|\\\[[^\x60]{1,512}?\\\]|\*\*|__/g;
+    for (const match of source.matchAll(tokens)) {
       const token = match[0];
       const current = bold || node;
       if (from < match.index) current.append(source.slice(from, match.index));
-      if (token[0] === "\\") current.append(token[1]);
+      if (token[0] === "$" || token.startsWith("\\(") || token.startsWith("\\[")) {
+        const display = token.startsWith("$$") || token.startsWith("\\[");
+        const size = token[0] === "\\" || display ? 2 : 1;
+        current.append(equation(token.slice(size, -size), display) || token);
+      } else if (token[0] === "\\") current.append(token[1]);
       else if (token[0] === "\x60") current.append(el("code", "", token.slice(1, -1)));
       else if (!bold) {
         marker = token;
@@ -131,6 +153,9 @@ function renderMarkdown(target, text) {
     const title = /^(#{1,6})[ \t]+/.exec(line);
     if (fence) {
       i = snippet(i, fence[1], fence[2]);
+    } else if ((line === "$$" || line === "\\[") && lines[i + 2]?.trim() === (line === "$$" ? "$$" : "\\]")) {
+      result.append(equation(lines[i + 1], true) || el("p", "", lines.slice(i, i + 3).join("\n")));
+      i += 3;
     } else if (rule) {
       result.append(el("hr"));
       i++;

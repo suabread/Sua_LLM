@@ -12,7 +12,7 @@ const models = (() => {
   const label = value => {
     if (!value) return "";
     const [provider, model] = value.split(":");
-    if (provider === "local") return "수아 · " + (model === "deep" ? "심층 사고" : "빠른 답변");
+    if (provider === "local") return "수아 · " + ({deep:"심층 사고", auto:"자동 선택", fast:"빠른 답변"}[model] || model);
     return (labels[provider] || "외부 API") + " · " + model;
   };
   function draw() {
@@ -23,8 +23,9 @@ const models = (() => {
     button.title = remote ? modelId(selected) : catalog?.local || "로컬 모델";
     button.setAttribute("aria-label", "답변 모델 선택 · " + label(tag()));
     depth.hidden = remote || !catalog?.deep;
-    depth.setAttribute("aria-pressed", String(mode === "deep"));
-    depth.title = "복잡한 질문에 더 오래 생각해요";
+    depth.replaceChildren(icon("spark"), mode === "auto" ? "자동 선택" : "심층 사고");
+    depth.setAttribute("aria-pressed", String(mode !== "fast"));
+    depth.title = mode === "auto" ? "자동 선택을 끄고 빠른 답변 사용" : "복잡한 질문에 더 오래 생각해요";
     $("back-local").hidden = !remote;
     $("use-docs").hidden = remote;
     $("attach").hidden = remote;
@@ -72,7 +73,11 @@ const models = (() => {
       "spark", !selected && mode === "deep", () => use(null, "deep"));
     deep.id = "local-deep";
     deep.disabled = !catalog.deep;
-    local.replaceChildren(fast, deep);
+    const auto = option("자동 선택", "계산과 코드 검토는 심층 사고로, 일상 대화는 빠르게", "adjust",
+      !selected && mode === "auto", () => use(null, "auto"));
+    auto.id = "local-auto";
+    auto.disabled = !catalog.deep;
+    local.replaceChildren(fast, deep, auto);
     api.replaceChildren();
     for (const p of catalog.providers) {
       const row = el("div", "provider-row");
@@ -104,7 +109,7 @@ const models = (() => {
   $("choose-model").onclick = open;
   $("back-local").onclick = () => { if (!busy()) use(null); };
   $("quick-depth").onclick = () => {
-    if (!busy() && catalog?.deep) use(null, mode === "deep" ? "fast" : "deep");
+    if (!busy() && catalog?.deep) use(null, mode === "fast" ? "deep" : "fast");
   };
 
   function configure(p) {
@@ -231,6 +236,23 @@ const models = (() => {
     if (selected) return selected.label + " 응답 대기 중";
     return mode === "deep" ? "수아가 문제를 검토하고 있어요" : "로컬 답변 준비 중";
   }
+
+  async function comparisonChoices() {
+    await refreshCatalog();
+    const targets = ["fast", "deep"].map(id => ({
+      id, name:label("local:" + id), ready:id === "fast" ? catalog.ready : catalog.deep,
+      payload:() => ({mode:id}), choose:() => use(null, id)
+    }));
+    for (const p of catalog.providers) {
+      const model = modelId(p);
+      targets.push({
+        id:p.id, name:label(p.id + ":" + model), ready:connected(p), external:true,
+        payload:() => ({remote:{provider:p.id, model, session:sessions.get(p.id), confirmed:true}}),
+        choose:() => use(p)
+      });
+    }
+    return targets;
+  }
   refreshCatalog().catch(() => {});
-  return {tag, label, confirm, resetRemote, progress};
+  return {tag, label, confirm, resetRemote, progress, comparisonChoices};
 })();

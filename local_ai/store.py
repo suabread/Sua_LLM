@@ -350,6 +350,16 @@ class Store:
             chat_id = _insert_chat(db, title, project_id)
             return dict(_metadata(_chat_row(db, chat_id)), messages=[])
 
+    def save_comparison(self, question, answer, model_tag, project_id):
+        """Commit only the chosen pair, including its original model and project."""
+        question = _text(question, "질문", 4000)
+        answer = _text(answer, "답변", 64000)
+        with self._db(write=True) as db:
+            chat_id = _insert_chat(db, " ".join(question.split())[:40], project_id)
+            db.executemany("INSERT INTO messages(chat_id,role,content,model_tag) VALUES (?,?,?,?)",
+                           [(chat_id, "user", question, None), (chat_id, "assistant", answer, model_tag)])
+        return self.chat(chat_id)
+
     def move_chat(self, chat_id, project_id, *, expected_project_id=...):
         with self._db(write=True) as db:
             _chat_row(db, chat_id, expected_project_id)

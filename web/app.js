@@ -51,7 +51,7 @@ async function request(path, method = "GET", data, signal, headers = {}) {
     error.status = response.status;
     throw error;
   }
-  if (path === "chat") return response;
+  if (path === "chat" || (path === "compare" && method === "POST")) return response;
   if (path === "speak") return response.blob();
   if (method !== "DELETE" && response.status !== 204) return response.json();
 }
@@ -214,6 +214,11 @@ function makeReply(tag) {
   turn.append(logo, reply);
   $("messages").append(turn);
   return {
+    identify(actual) {
+      if (!actual) return;
+      turn.dataset.modelTag = actual;
+      label.textContent = models.label(actual);
+    },
     waiting(text) {
       if (!answer.childNodes.length) {
         answer.append(waiting);
@@ -442,6 +447,7 @@ async function submit(event) {
       if (event.type === "error") throw new Error(event.detail);
       if (event.type === "start") {
         started = true;
+        reply.identify(event.model_tag);
         $("messages").querySelector(".memory-card")?.remove();
         showChat(event.chat_id, $("chat-title").textContent);
         if (!data.chat_id || archivedView) resetHistory();

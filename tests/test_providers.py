@@ -142,6 +142,7 @@ class ProviderTest(unittest.TestCase):
         self.denied(422, dict(self.remote, model="claude-test"))
         self.denied(422, dict(self.remote, model="gpt-test/extra"))
         self.denied(422, self.remote, mode="deep")
+        self.denied(422, self.remote, mode="auto")
         self.assertEqual(self.store.chats(), [])
 
     def test_local_deep_selection_and_fork_preserve_per_answer_tags(self):

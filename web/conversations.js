@@ -281,6 +281,9 @@ function addBranchActions(actions, pair) {
     const retry = iconButton("retry", "새 대화에서 다시 답변 받기", () => branch(pair.index - 1, pair.question));
     retry.classList.add("retry-answer");
     actions.append(retry);
+    const compare = iconButton("compare", "이 질문으로 답변 비교", () => comparison.open(pair.question));
+    compare.classList.add("compare-answer");
+    actions.append(compare);
   }
   const fork = iconButton("fork", "여기까지 복사해 새 대화 시작", () => branch(pair.index + 1));
   fork.classList.add("fork-chat");

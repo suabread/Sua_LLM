@@ -2,7 +2,7 @@
 
 import unittest
 
-from local_ai.assistant import prepare
+from local_ai.assistant import automatic_mode, prepare
 from local_ai.engine import ModelError
 
 
@@ -23,6 +23,17 @@ class CountingEngine:
 
 
 class PromptBudgetTest(unittest.IsolatedAsyncioTestCase):
+    def test_automatic_mode_is_local_and_uses_only_the_last_pair(self):
+        for question in ("2026-12-31 행사 안내문을 써 줘", "문장 두 개만 써 줘", "파이썬이란?", "방금 글을 영어로 번역해 줘"):
+            self.assertEqual(automatic_mode(question, []), "fast")
+        for question in ("귤을 모둠마다 4개씩 주면 총 몇 개야?", "15 × 17", "코드 검토 부탁해", "시간 복잡도를 구해 줘"):
+            self.assertEqual(automatic_mode(question, []), "deep")
+        pair = [{"content": "학생 수는 24명이야."}, {"content": "알겠어요."}]
+        self.assertEqual(automatic_mode("그러면 몇 조야?", pair), "deep")
+        self.assertEqual(automatic_mode("그러면 몇 조야?", pair + [{"content": "새 주제"}] * 2), "fast")
+        self.assertEqual(automatic_mode("한 줄에 12석으로 바꾸면?", [{"content": "몇 자리야?"}]), "deep")
+        self.assertEqual(automatic_mode("제목을 12자로 바꾸면?", []), "fast")
+
     def setUp(self):
         self.question = "그 일정은 언제야?"
         self.history = [

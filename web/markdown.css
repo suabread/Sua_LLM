@@ -12,6 +12,13 @@
 .answer h2 {font-size:1.21em}
 .answer h3 {font-size:1.1em}
 .answer code {background:var(--tint); color:var(--ink); padding:.1em .32em; border-radius:5px; letter-spacing:normal}
+.answer .md-math {
+  font:1.09em/1.55 "Cambria Math","STIX Two Math",serif; letter-spacing:.015em;
+  white-space:normal; overflow-wrap:anywhere; font-variant-numeric:lining-nums;
+}
+.answer .md-math.display {
+  display:block; text-align:center; padding:.48em .8em; background:var(--paper); border-radius:10px;
+}
 .answer :is(ol,ul) {padding-inline-start:1.55em; white-space:normal}
 .answer li {padding-inline-start:.14em}
 .answer li + li {margin-top:.3em}

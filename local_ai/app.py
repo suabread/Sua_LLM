@@ -16,8 +16,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from .agent import agent_router
-from .assistant import prepare
+from .assistant import automatic_mode, prepare
 from .cloud import stream_cloud
+from .comparison import comparison_router
 from .engine import Engine, ModelError
 from .media import media_router
 from .memory import candidate
@@ -41,7 +42,7 @@ class Input(BaseModel):
 class Question(ChatTarget):
     message: str = Field(min_length=1, max_length=4000)
     use_docs: bool = True
-    mode: Literal["fast", "deep"] = "fast"
+    mode: Literal["fast", "deep", "auto"] = "fast"
     remote: Remote | None = None
 
 
@@ -130,9 +131,10 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.4.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.5.0")
     providers = Providers(provider_keys)
     app.include_router(providers.router(engine))
+    app.include_router(comparison_router(store, engine, providers, generating))
     app.include_router(projects_router(store, generating))
     app.include_router(notes_router(store))
     app.include_router(revision_router(engine, generating))
@@ -256,16 +258,17 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         selected = engine
         if remote:
             if item.mode != "fast":
-                raise HTTPException(422, "심층 사고는 로컬 모델에서 선택해 주세요.")
+                raise HTTPException(422, "자동 선택과 심층 사고는 로컬 모델에서 선택해 주세요.")
             key = providers.authorize(remote)
             outgoing = remote.messages(item.message, history)
             tag = remote.tag
         else:
-            if item.mode == "deep":
+            mode = automatic_mode(item.message, history) if item.mode == "auto" else item.mode
+            if mode == "deep":
                 if not getattr(engine, "deep_ready", False):
                     raise HTTPException(422, "현재 로컬 모델은 심층 사고를 지원하지 않아요.")
-                selected = engine.for_mode(item.mode)
-            tag = "local:" + item.mode
+                selected = engine.for_mode(mode)
+            tag = "local:" + mode
             settings = store.settings()
             if project:
                 settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
