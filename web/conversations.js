@@ -259,7 +259,8 @@ async function branch(count, question) {
   try {
     const chat = await request("chats/" + state.current + "/fork", "POST", {count, project_id:state.projectId});
     resetHistory();
-    showTranscript(chat);
+    // An immediate edit/retry must not silently broaden the document scope.
+    showTranscript(chat, Boolean(question));
     toast("원본을 남기고 새 대화로 이어가요.");
   } catch (error) {
     notice(error.message);

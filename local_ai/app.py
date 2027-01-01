@@ -20,10 +20,12 @@ from .assistant import automatic_mode, prepare
 from .cloud import stream_cloud
 from .comparison import comparison_router
 from .engine import Engine, ModelError
+from .evidence import DocumentQuery, evidence_router
+from .extract import router as extract_router
 from .media import media_router
 from .memory import candidate
 from .notes import notes_router
-from .projects import ChatTarget, Identifier, projects_router
+from .projects import Identifier, projects_router
 from .providers import Providers, Remote, previous_turns
 from .revision import revision_router
 from .store import ProjectConflict, Store
@@ -40,8 +42,7 @@ class Input(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
 
-class Question(ChatTarget):
-    message: str = Field(min_length=1, max_length=4000)
+class Question(DocumentQuery):
     use_docs: bool = True
     mode: Literal["fast", "deep", "auto"] = "fast"
     remote: Remote | None = None
@@ -89,17 +90,6 @@ def learn(store, message, mode):
         return {"memory": {"status": "failed", "content": ""}}
 
 
-def needs_documents(text):
-    # A short personal introduction or direct recall question should not trigger
-    # unrelated document citations. Mixed questions can still use the library.
-    if candidate(text):
-        return False
-    return not re.fullmatch(
-        r"(?:내|제)\s*(?:별명|닉네임|이름)(?:은|이|을)?\s*(?:뭐야|뭔가요|뭐예요|알려\s*줘|기억해)\s*[?.!]*",
-        text,
-    )
-
-
 class Document(Input):
     name: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1, max_length=200_000)
@@ -136,10 +126,12 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.6.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.7.0")
     providers = Providers(provider_keys)
     app.include_router(providers.router(engine))
     app.include_router(comparison_router(store, engine, providers, generating))
+    app.include_router(evidence_router(store))
+    app.include_router(extract_router)
     app.include_router(projects_router(store, generating))
     app.include_router(notes_router(store))
     app.include_router(revision_router(engine, generating))
@@ -159,7 +151,8 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if request.headers.get("content-type", "").split(";")[0] != "application/json":
                 return JSONResponse({"detail": "JSON 요청이 필요합니다."}, 415)
             length = request.headers.get("content-length", "")
-            limit = 12_000_000 if request.url.path in ("/api/vision", "/api/transcribe") else 2_000_000
+            large = ("/api/vision", "/api/transcribe", "/api/documents/extract")
+            limit = 12_000_000 if request.url.path in large else 2_000_000
             if not length.isdigit() or len(length) > 8 or int(length) > limit:
                 return JSONResponse({"detail": "요청 크기를 확인해 주세요."}, 413)
         response = await call_next(request)
@@ -282,6 +275,9 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         if "\x00" in item.message:
             raise HTTPException(400, "메시지에 잘못된 문자가 있습니다.")
         current, project = item.resolve(store)
+        if item.document_ids and (item.remote or not item.use_docs):
+            raise HTTPException(422, "선택 문서로 답하려면 로컬 모델과 문서 참조를 사용하세요.")
+        item.check_documents(store, project)
         history = current["messages"] if current else []
         remote = item.remote
         selected = engine
@@ -292,6 +288,8 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             outgoing = remote.messages(item.message, history)
             tag = remote.tag
         else:
+            if item.document_ids:
+                history = []
             mode = automatic_mode(item.message, history) if item.mode == "auto" else item.mode
             if mode == "deep":
                 if not getattr(engine, "deep_ready", False):
@@ -301,17 +299,20 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             settings = store.settings()
             if project:
                 settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
+            if item.document_ids:
+                settings.update(use_memories=False, memory_mode="off")
 
         async def local_input():
             matches = []
-            if item.use_docs and needs_documents(item.message):
-                if project:
-                    matches = await asyncio.to_thread(store.search, item.message, document_ids=project["document_ids"])
-                elif store.documents():
-                    matches = await asyncio.to_thread(store.search, item.message)
+            if item.use_docs:
+                try:
+                    matches = await asyncio.to_thread(item.matches, store, project)
+                except KeyError:
+                    raise ModelError("선택한 문서가 삭제되었어요. 문서를 다시 선택하세요.") from None
             await selected.ensure()
             memories = store.memories() if settings["use_memories"] else []
-            return await prepare(selected, item.message, history, memories, matches, settings)
+            return await prepare(selected, item.message, history, memories, matches, settings,
+                                 focused=bool(item.document_ids))
 
         async def reply():
             chat_id, sources, output = None, [], []

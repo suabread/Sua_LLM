@@ -231,17 +231,7 @@ function makeReply(tag) {
     finish(text, sources = [], memory, pair) {
       answer.classList.remove("pending");
       renderMarkdown(answer, text);
-      if (sources?.length) {
-        const details = el("details");
-        details.append(el("summary", "", "참고 자료 " + sources.length + "개"));
-        for (const [index, source] of sources.entries()) {
-          const item = el("div", "source");
-          item.dataset.docId = source.id;
-          item.append(el("strong", "", "[" + (source.ordinal ?? index + 1) + "] " + source.name), "\n", source.excerpt);
-          details.append(item);
-        }
-        reply.append(details);
-      }
+      if (sources?.length) evidence.references(reply, answer, sources);
       if (text) {
         const actions = el("div", "reply-actions");
         actions.append(copyButton(text), notes.button(text, "markdown", pair?.question));
@@ -305,6 +295,7 @@ function newChat() {
 function startChat(projectId) {
   if (busy()) return;
   models.resetRemote();
+  evidence.reset();
   features.stopSpeech();
   switchDraft(null, projectId);
   projects.activate(projectId);
@@ -321,12 +312,13 @@ function startChat(projectId) {
 }
 $("new-chat").onclick = newChat;
 
-function showTranscript(chat) {
+function showTranscript(chat, keepSelection = false) {
   if ((chat.project_id ?? null) !== state.projectId) {
     refresh("chats").catch(error => notice(error.message));
     throw new Error("대화의 프로젝트가 바뀌었어요. 새 위치에서 다시 열어 주세요.");
   }
   CSS.highlights?.delete("sua-search");
+  if (!keepSelection && state.current !== chat.id) evidence.reset();
   features.stopSpeech();
   switchDraft(chat.id);
   $("messages").replaceChildren();
@@ -423,7 +415,7 @@ async function submit(event) {
   features.stopSpeech();
   const controller = new AbortController();
   const data = {chat_id:state.current, project_id:state.projectId, message, ...selection,
-    use_docs:!selection.remote && $("use-docs").getAttribute("aria-pressed") === "true"};
+    ...evidence.payload(selection.remote)};
   const originalTitle = $("chat-title").textContent;
   let text = "", sources = [], started = false, complete = false, memory;
   const before = $("messages").childElementCount;
@@ -504,12 +496,6 @@ input.onkeydown = event => {
     event.preventDefault();
     if (!state.request) $("composer").requestSubmit();
   }
-};
-$("use-docs").onclick = () => {
-  const button = $("use-docs");
-  const enabled = button.getAttribute("aria-pressed") !== "true";
-  button.setAttribute("aria-pressed", String(enabled));
-  toast(enabled ? projects.searchHint() : "문서를 검색하지 않아요.");
 };
 
 function showMemoryCard(reply, memory) {
@@ -649,6 +635,7 @@ function confirmRemoval(kind, item, label) {
       }
       if (kind === "documents") {
         projects.reload().catch(error => notice(error.message));
+        evidence.removed(item.id);
         for (const node of $("messages").querySelectorAll(".source")) {
           if (node.dataset.docId !== item.id) continue;
           const details = node.parentElement;
@@ -670,92 +657,6 @@ function removeButton(kind, item) {
   button.classList.add("remove");
   return button;
 }
-
-function renderLibrary() {
-  const docs = activeKind === "documents";
-  const list = $("items");
-  list.replaceChildren();
-  for (const item of state[activeKind]) {
-    const row = el("div", "item");
-    const label = el("span", "", docs ? item.name : item.content);
-    if (docs) label.append(el("small", "", "검색 단락 " + item.chunks + "개"));
-    row.append(icon(docs ? "document" : "memory"), label);
-    if (!docs) {
-      const edit = iconButton("pen", "기억 수정", () => editMemory(item));
-      edit.classList.add("edit-memory");
-      row.append(edit);
-    }
-    row.append(removeButton(activeKind, item));
-    list.append(row);
-  }
-  if (!list.childElementCount) list.append(el("p", "empty", docs ? "보관함이 비어 있어요." : "저장된 기억이 없어요."));
-}
-
-function openLibrary(kind) {
-  activeKind = kind;
-  const docs = kind === "documents";
-  $("library-title").textContent = docs ? "문서 보관함" : "내 기억";
-  $("library-description").textContent = docs
-    ? "파일을 열거나 내용을 붙여 넣으세요. 문서 참조를 켜면 저장한 문서에서 관련 내용을 찾아요. 최대 128개까지 저장할 수 있어요."
-    : "취향이나 정보를 최대 12개까지 저장할 수 있어요. 답변에 기억을 활용할지는 수아 설정에서 선택하세요.";
-  if (state.projectId) {
-    $("library-description").textContent = docs
-      ? "일반 대화와 공유하는 보관함입니다. 새 문서를 이 프로젝트에서 사용하려면 저장한 뒤 프로젝트 설정에서 선택하세요. 문서를 삭제하면 모든 프로젝트에서 사라집니다."
-      : "일반 대화에서 사용할 개인 기억을 관리합니다. 프로젝트 대화는 개인 기억을 읽거나 새로 저장하지 않아요.";
-  }
-  $("file-options").hidden = !docs;
-  $("doc-name").required = docs;
-  $("add-item").reset();
-  field.maxLength = docs ? 200000 : 300;
-  field.placeholder = docs ? "문서 내용" : "예시) 요약은 세 문장으로 작성해 줘.";
-  field.setAttribute("aria-label", docs ? "문서 내용" : "기억할 내용");
-  libraryError();
-  updateLimit();
-  renderLibrary();
-  library.showModal();
-  if (!docs) field.focus();
-  refresh(kind).catch(error => libraryError(error.message));
-}
-$("open-memories").onclick = () => openLibrary("memories");
-$("open-documents").onclick = () => openLibrary("documents");
-$("attach").onclick = () => { openLibrary("documents"); file.click(); };
-$("choose-file").onclick = () => file.click();
-file.onchange = async () => {
-  const selected = file.files[0];
-  if (!selected) return;
-  file.value = "";
-  if (!/\.(txt|md)$/i.test(selected.name)) return libraryError("TXT 또는 MD 파일을 선택해 주세요.");
-  if (selected.size > 800003) return libraryError("20만 자 이하의 파일만 저장할 수 있어요.");
-  try {
-    const text = new TextDecoder("utf-8", {fatal:true}).decode(await selected.arrayBuffer());
-    if (!library.open || activeKind !== "documents") return;
-    if (text.length > 200000) return libraryError("문서 내용을 20만 자 이하로 줄여 주세요.");
-    if (!text.trim() || text.includes("\0")) return libraryError("읽을 수 있는 텍스트가 없어요.");
-    $("doc-name").value = selected.name;
-    field.value = text;
-    updateLimit();
-    libraryError();
-  } catch { libraryError("UTF-8로 저장한 텍스트 파일인지 확인해 주세요."); }
-};
-$("add-item").onsubmit = async event => {
-  event.preventDefault();
-  const kind = activeKind;
-  const data = {content:field.value.trim()};
-  if (kind === "documents") data.name = $("doc-name").value.trim();
-  if (!data.content || data.name === "") return libraryError("빈칸을 채워 주세요.");
-  $("save").disabled = true;
-  $("save").textContent = "저장 중…";
-  libraryError();
-  try {
-    await request(kind, "POST", data);
-    if (kind === activeKind && data.content === field.value.trim()) {
-      $("add-item").reset();
-      updateLimit();
-    }
-    await refresh(kind);
-  } catch (error) { (library.open && activeKind === kind ? libraryError : notice)(error.message); }
-  finally { $("save").disabled = false; $("save").textContent = "저장"; }
-};
 
 document.addEventListener("DOMContentLoaded", () => {
   resizeInput();

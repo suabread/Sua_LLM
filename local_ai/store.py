@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, digest BLOB NOT NULL UNIQUE,
     chunks INTEGER NOT NULL, model TEXT
 );
+CREATE TABLE IF NOT EXISTS document_bodies (
+    doc_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    content TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS project_documents (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -498,6 +502,35 @@ class Store:
     def documents(self):
         return self._rows("SELECT id, name, chunks FROM documents ORDER BY rowid DESC")
 
+    def document(self, doc_id):
+        """Never claim to reconstruct original whitespace from overlapping legacy excerpts."""
+        with self._db() as db:
+            row = db.execute("""
+                SELECT d.id, d.name, b.content FROM documents d
+                LEFT JOIN document_bodies b ON b.doc_id=d.id WHERE d.id=?
+            """, (doc_id,)).fetchone()
+            if row is None:
+                raise KeyError(doc_id)
+            if row["content"] is not None:
+                return dict(row, legacy=False)
+            excerpts = db.execute("SELECT excerpt FROM chunks WHERE doc_id=? ORDER BY id", (doc_id,))
+            return dict(row, legacy=True, content="\n\n".join(x[0] for x in excerpts))
+
+    def passages(self, doc_ids):
+        """Load only the explicitly selected documents, in the user's selection order."""
+        with self._db() as db:
+            result = {}
+            for doc_id in doc_ids:
+                rows = db.execute("""
+                    SELECT d.id, d.name, c.excerpt FROM chunks c JOIN documents d ON d.id=c.doc_id
+                    WHERE c.doc_id=? ORDER BY c.id
+                """, (doc_id,))
+                parts = [dict(row) for row in rows]
+                if not parts:
+                    raise KeyError(doc_id)
+                result[doc_id] = parts
+            return result
+
     def _vectors(self, texts, *, query=False):
         if self.embed is None:
             return None
@@ -526,6 +559,7 @@ class Store:
             if not db.execute("INSERT OR IGNORE INTO documents VALUES (?,?,?,?,?)",
                               (doc_id, name, digest, len(parts), model)).rowcount:
                 raise ValueError("같은 내용의 문서가 이미 있습니다.")
+            db.execute("INSERT INTO document_bodies(doc_id,content) VALUES (?,?)", (doc_id, content))
             for i, part in enumerate(parts):
                 vector = vectors[i].tobytes() if vectors is not None else None
                 chunk_id = db.execute("INSERT INTO chunks(doc_id,excerpt,vector) VALUES (?,?,?)",
@@ -557,42 +591,41 @@ class Store:
         words = list(dict.fromkeys(_terms(query)))[:64]
         if not words:
             return []
+        from .retrieval import identifiers, select, semantic_ranks
+
+        codes = set(list(dict.fromkeys(identifiers(query)))[:8])
+        for code in sorted(codes):
+            parts = list(_terms(code))
+            if len(parts) > 1:
+                words.append(" ".join(parts))
         match = " OR ".join(f'"{word}"' for word in words)
         vector = self._vectors([query], query=True) if self.embed else None
         scores = {}
+        pool = limit * 5
         with self._db() as db:
-            if match:
-                join = " JOIN chunks c ON c.id=terms.rowid" if ids else ""
-                rows = db.execute(f"SELECT terms.rowid FROM terms{join} WHERE terms MATCH ?{scope} ORDER BY rank LIMIT ?",
-                                  (match, *ids, limit * 5))
-                for rank, (chunk_id,) in enumerate(rows):
-                    scores[chunk_id] = 1 / (5 + rank)
             if vector is not None:
+                # Read-only mapping for this scan; SQLite may cap or disable it.
+                db.execute("PRAGMA mmap_size=134217728")
+            join = " JOIN chunks c ON c.id=terms.rowid" if ids else ""
+            rows = db.execute(f"SELECT terms.rowid FROM terms{join} WHERE terms MATCH ?{scope} ORDER BY rank LIMIT ?",
+                              (match, *ids, pool))
+            for rank, (chunk_id,) in enumerate(rows):
+                scores[chunk_id] = 1 / (5 + rank)
+            if vector is not None and vector.size:
                 is_e5 = "e5" in self.embed.name.lower()
-                semantic = []
-                for chunk_id, blob, length in db.execute(f"""
-                    SELECT c.id, c.vector, length(c.excerpt) FROM chunks c JOIN documents d ON c.doc_id=d.id
-                    WHERE d.model=?{scope}
-                """, (self.embed.name, *ids)):
-                    # Very short greetings score highly even on unrelated E5
-                    # queries. Lexical matches are always retained independently.
-                    threshold = (0.9 if length < 10 else 0.8) if is_e5 else 0.45
-                    stored = np.frombuffer(blob, dtype=np.float32)
-                    if stored.shape == vector[0].shape:
-                        similarity = float(stored @ vector[0])
-                        if similarity >= threshold:
-                            semantic.append((similarity, chunk_id))
-                # Reciprocal rank fusion avoids comparing BM25 and cosine scales.
-                best = max(semantic, default=(0, None))[0]
-                for rank, (similarity, chunk_id) in enumerate(sorted(semantic, reverse=True)[:limit * 5]):
-                    if similarity < best - 0.035:
-                        break
-                    scores[chunk_id] = scores.get(chunk_id, 0) + 1 / (5 + rank)
-            results = []
-            for chunk_id in sorted(scores, key=scores.get, reverse=True)[:limit]:
-                row = db.execute("""
-                    SELECT d.id, d.name, c.excerpt FROM chunks c JOIN documents d ON c.doc_id=d.id
-                    WHERE c.id=?
-                """, (chunk_id,)).fetchone()
-                results.append(dict(row, ordinal=len(results) + 1))
-            return results
+                length = "length(c.excerpt)" if is_e5 else "0"
+                rows = db.execute(f"""
+                    SELECT c.id, c.vector, {length} FROM chunks c
+                    WHERE c.doc_id IN (SELECT id FROM documents WHERE model=?)
+                    AND typeof(c.vector)='blob' AND length(c.vector)=?{scope}
+                """, (self.embed.name, vector[0].nbytes, *ids))
+                for chunk_id, score in semantic_ranks(rows, vector[0], is_e5, pool):
+                    scores[chunk_id] = scores.get(chunk_id, 0) + score
+            if not scores:
+                return []
+            placeholders = ",".join("?" for _ in scores)
+            rows = db.execute(f"""
+                SELECT c.id, d.id, d.name, c.excerpt FROM chunks c JOIN documents d ON c.doc_id=d.id
+                WHERE c.id IN ({placeholders})
+            """, tuple(scores))
+            return select(rows, scores, codes, limit)

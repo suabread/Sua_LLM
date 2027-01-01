@@ -44,6 +44,10 @@ def projects_router(store, busy):
     router = APIRouter(prefix="/api")
     router.get("/projects")(store.projects)
 
+    @router.get("/projects/{project_id}")
+    def get_project(project_id: Identifier):
+        return store.project(project_id)
+
     def check_idle():
         if busy.locked():
             raise HTTPException(409, "진행 중인 작업이 끝난 후 프로젝트를 변경해 주세요.")

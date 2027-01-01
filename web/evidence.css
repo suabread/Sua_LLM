@@ -1,0 +1,73 @@
+/* The selection stays visible with the draft, including on narrow screens. */
+#focus-docs {
+  width:100%; min-width:0; padding:8px 10px; margin:0 0 10px;
+  background:var(--tint); color:var(--accent); justify-content:start; font-size:13px;
+}
+.cloud-mode #focus-docs {display:none}
+#focus-docs strong {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left}
+#focus-docs span {margin-left:auto; flex:none; color:var(--muted); font-size:12px}
+#focus-docs svg,#preview-run svg,.source-title svg {width:16px; height:16px}
+#evidence,#doc-reader {
+  background:var(--raised); width:min(628px,calc(100% - 24px)); max-height:calc(100dvh - 32px);
+  overscroll-behavior:contain; overflow-wrap:anywhere; word-break:keep-all;
+}
+#scope-options {
+  display:grid; grid-template-columns:repeat(3,1fr); background:var(--paper);
+  border-radius:13px; margin:15px 0; padding:4px; gap:3px;
+}
+#scope-options button {min-height:38px; color:var(--muted); font-size:14px}
+#scope-options [aria-pressed=true] {
+  color:var(--accent); font-weight:660; background:var(--raised); box-shadow:0 1px 6px #132d5a19;
+}
+.scope-row {display:flex; align-items:center; gap:9px}
+.scope-row > input {min-width:0; flex:1; padding:9px 12px}
+.scope-row button {flex:none; font-size:14px}
+#scope-clear {padding:8px; color:var(--accent)}
+#scope-docs {max-height:min(245px,29dvh); overflow:auto; margin:10px 0 14px; overscroll-behavior:contain}
+#scope-docs p {font-size:14px; padding:10px 0; margin:0}
+#scope-docs .scope-row {padding-right:7px; border-radius:10px}
+#scope-docs .scope-row:hover {background:var(--paper)}
+#scope-docs label {display:flex; align-items:center; gap:10px; min-width:0; flex:1; cursor:pointer; padding:10px}
+#scope-docs label input {flex:none; width:17px; height:17px; padding:0; margin:0; accent-color:var(--accent)}
+#scope-docs label:has(:checked) {font-weight:620; color:var(--accent)}
+#scope-docs label:has(:disabled) {opacity:.55}
+#scope-docs span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#scope-preview {padding-top:16px; border-top:1px solid var(--line)}
+#preview-run {color:var(--accent); height:42px}
+#preview-status:not(:empty) {margin-top:12px}
+#preview-status,#scope-summary,#reader-count,#reader-meta {font-size:13px; color:var(--muted)}
+#preview-passages {max-height:min(325px,34dvh); overflow:auto; margin-top:5px}
+#preview-passages .source {font-size:14px}
+.source + .source {border-top:1px solid var(--line)}
+.source-title {display:flex; align-items:center; color:var(--accent); margin-bottom:6px; text-align:left}
+.source-title strong {font-weight:600; overflow-wrap:anywhere}
+.source-body {line-height:1.7; overflow-wrap:anywhere}
+.answer .citation {
+  display:inline; margin-inline:2px; padding:1px 6px;
+  font-weight:630; font-size:.8em; line-height:1.45; vertical-align:.08em;
+  font-variant-numeric:tabular-nums; color:var(--accent); background:var(--tint); border-radius:5px;
+}
+.answer .citation:hover {text-decoration:underline; background:var(--tint)}
+#evidence .form-actions {margin-top:17px}
+#doc-reader[open] {width:min(820px,calc(100% - 24px)); height:min(860px,88dvh); display:flex; flex-direction:column; gap:12px}
+#reader-name {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+#reader-count:empty {display:none}
+#reader-text {
+  flex:1; min-height:0; overflow:auto; padding:22px; white-space:pre-wrap; line-height:1.85;
+  background:var(--paper); border:1px solid var(--line); border-radius:13px; tab-size:4;
+}
+#reader-text mark {background:light-dark(#ffe198,#704f12); color:inherit; border-radius:2px; padding-block:1px}
+@media(max-width:520px) {
+  #doc-reader[open],#evidence {width:calc(100% - 16px); max-height:calc(100dvh - 16px); padding:16px}
+  #doc-reader[open] {height:calc(100dvh - 16px)}
+  #reader-text {padding:14px; word-break:normal}
+  #reader-name {font-size:17px}
+  #reader-bar {gap:4px}
+  #reader-count {font-size:12px}
+  #scope-options button {font-size:13px}
+  #scope-description {font-size:13px; margin-bottom:12px}
+  .scope-row > input {font-size:16px}
+  #preview-run {padding:7px 10px}
+  #focus-docs {gap:5px; padding-inline:7px}
+  #focus-docs span {font-size:11px}
+}

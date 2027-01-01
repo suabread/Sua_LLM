@@ -16,9 +16,12 @@
   <link rel="stylesheet" href="/assets/compose.css">
   <link rel="stylesheet" href="/assets/compare.css">
   <link rel="stylesheet" href="/assets/device.css">
+  <link rel="stylesheet" href="/assets/library.css">
+  <link rel="stylesheet" href="/assets/evidence.css">
   <script src="/assets/markdown.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/device.js" defer></script>
+  <script src="/assets/library.js" defer></script>
   <script src="/assets/tools.js" defer></script>
   <script src="/assets/conversations.js" defer></script>
   <script src="/assets/notes.js" defer></script>
@@ -26,6 +29,7 @@
   <script src="/assets/models.js" defer></script>
   <script src="/assets/compose.js" defer></script>
   <script src="/assets/compare.js" defer></script>
+  <script src="/assets/evidence.js" defer></script>
 </head>
 <body>
   <svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -154,12 +158,15 @@
           <button type="button" id="back-local" hidden><svg><use href="#lock"/></svg>로컬로 전환</button>
           <button type="button" id="compare-open" aria-label="답변 비교" title="답변 비교" aria-haspopup="dialog"><svg><use href="#compare"/></svg><span>답변 비교</span></button>
         </div>
+        <button type="button" id="focus-docs" aria-haspopup="dialog" hidden>
+          <svg><use href="#document"/></svg><strong></strong><span>이전 문답·기억 제외</span><svg><use href="#chevron"/></svg>
+        </button>
         <div id="voice-status" role="status" hidden></div>
         <textarea rows="1" id="prompt" aria-label="메시지" placeholder="수아에게 무엇이든 물어보세요" maxlength="4000"></textarea>
         <div class="toolbar">
           <button type="button" id="attach" class="icon" title="문서 추가" aria-label="문서 추가"><svg><use href="#clip"/></svg></button>
           <button type="button" id="open-vision" class="icon" aria-label="이미지 질문" title="이미지 질문" disabled><svg><use href="#photo"/></svg></button>
-          <button type="button" id="use-docs" aria-pressed="true" aria-label="문서 참조" title="답변에 보관함 문서 활용"><svg><use href="#document"/></svg><span>문서 참조</span></button>
+          <button type="button" id="use-docs" aria-pressed="true" aria-label="문서 참조" aria-haspopup="dialog" title="답변에 보관함 문서 활용"><svg><use href="#document"/></svg><span>문서 참조</span></button>
           <button type="button" id="open-agent" aria-label="작업" aria-haspopup="dialog" title="작업 요청"><svg><use href="#task"/></svg>작업</button>
           <span id="counter" hidden></span>
           <button type="button" id="microphone" class="icon" aria-label="음성 입력" title="음성 입력" disabled><svg><use href="#mic"/></svg></button>
@@ -175,6 +182,48 @@
     </div>
     <footer>수아는 실수할 수 있어요. 중요한 정보는 다시 확인해 주세요.</footer>
   </main>
+  <dialog id="evidence" aria-labelledby="evidence-title">
+    <div class="dialog-head">
+      <h2 id="evidence-title">문서 참조</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="scope-options" role="group" aria-label="문서 검색 범위">
+      <button id="scope-auto" data-scope="auto">자동 검색</button>
+      <button id="scope-pick" data-scope="pick">직접 선택</button>
+      <button id="scope-off" data-scope="off">끄기</button>
+    </div>
+    <p id="scope-description"></p>
+    <section id="scope-selection" hidden>
+      <div class="scope-row"><input type="search" id="scope-search" placeholder="문서 이름으로 찾기" aria-label="문서 이름으로 찾기">
+        <button id="scope-clear">선택 해제</button></div>
+      <div id="scope-docs"></div>
+    </section>
+    <section id="scope-preview">
+      <div class="scope-row"><input id="preview-query" maxlength="4000" aria-label="문서 검색어" placeholder="질문으로 근거 미리 찾기">
+        <button id="preview-run" class="secondary"><svg><use href="#search"/></svg>찾기</button></div>
+      <div id="preview-status" role="status"></div>
+      <div id="preview-passages"></div>
+    </section>
+    <div id="scope-error" class="error" role="alert" hidden></div>
+    <div class="form-actions">
+      <span id="scope-summary"></span>
+      <button class="primary" id="scope-apply">적용</button>
+    </div>
+  </dialog>
+  <dialog id="doc-reader" aria-labelledby="reader-name">
+    <div class="dialog-head">
+      <h2 id="reader-name">문서 보기</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="scope-row" id="reader-bar">
+      <input type="search" id="reader-find" placeholder="문서 안에서 찾기" aria-label="문서 안에서 찾기">
+      <span id="reader-count" role="status"></span>
+      <button id="reader-prev" class="icon small" aria-label="이전 결과"><svg><use href="#up"/></svg></button>
+      <button id="reader-next" class="icon small" aria-label="다음 결과"><svg><use href="#down"/></svg></button>
+    </div>
+    <div id="reader-meta" role="status"></div>
+    <div id="reader-text" tabindex="0"></div>
+  </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <div class="dialog-head"><h2 id="compare-title">답변 비교</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
     <p class="compare-intro">같은 질문에 두 모델이 차례로 답합니다. 이전 대화, 문서, 기억과 맞춤 지침은 사용하지 않아요.</p>
@@ -520,18 +569,42 @@
       <button type="button" class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
     </div>
     <p id="library-description"></p>
-    <form id="add-item">
-      <div id="file-options" hidden>
-        <button class="secondary" type="button" id="choose-file"><svg><use href="#clip"/></svg>텍스트 파일 열기</button>
-        <span>UTF-8 · TXT, MD</span>
-        <input id="file" type="file" accept=".md,.txt" hidden>
-        <input id="doc-name" type="text" aria-label="문서 제목" placeholder="문서 제목" maxlength="255">
+    <div class="library-body">
+      <form id="add-item">
+        <div id="file-options" hidden>
+          <h3>새 문서</h3>
+          <button type="button" id="choose-file" aria-label="문서 파일 열기" aria-describedby="file-formats">
+            <svg aria-hidden="true"><use href="#clip"/></svg>
+            <strong>파일 선택 또는 여기에 놓기</strong>
+            <small id="file-formats">TXT · MD (UTF-8) &nbsp; PDF · DOCX (최대 8MB)</small>
+          </button>
+          <input id="file" type="file" accept=".md,.txt,.pdf,.docx" hidden>
+          <div id="replace-file" hidden>
+            <p>파일을 열면 입력 중인 제목과 본문이 바뀝니다.</p>
+            <button id="keep-draft" class="secondary" type="button">취소</button>
+            <button id="replace-draft" class="primary" type="button">바꿔 열기</button>
+          </div>
+          <div id="import-progress" hidden>
+            <div><p id="import-stage" role="status"></p><progress aria-label="문서 불러오기"></progress></div>
+            <button class="secondary" type="button" id="cancel-import">취소</button>
+          </div>
+          <p id="import-preview" role="status" hidden></p>
+          <input id="doc-name" type="text" aria-label="문서 제목" placeholder="문서 제목" maxlength="255">
+        </div>
+        <textarea rows="3" id="content" required></textarea>
+        <div class="form-actions"><span id="item-limit"></span><button class="primary" id="save" type="submit">저장</button></div>
+        <div id="library-error" class="error" role="alert" hidden></div>
+      </form>
+      <div class="library-entries">
+        <div id="library-search" hidden>
+          <div><h3>저장한 문서</h3><small id="library-count" role="status"></small></div>
+          <label><svg aria-hidden="true"><use href="#search"/></svg>
+            <input id="document-filter" type="search" placeholder="제목으로 찾기" aria-label="문서 제목 검색" maxlength="255" autocomplete="off">
+          </label>
+        </div>
+        <div id="items"></div>
       </div>
-      <textarea rows="3" id="content" required></textarea>
-      <div class="form-actions"><span id="item-limit"></span><button class="primary" id="save" type="submit">저장</button></div>
-    </form>
-    <div id="library-error" class="error" role="alert" hidden></div>
-    <div id="items"></div>
+    </div>
   </dialog>
   <dialog id="edit-memory" aria-labelledby="edit-title">
     <div class="dialog-head">
