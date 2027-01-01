@@ -211,6 +211,12 @@ $env:SUA_BROWSER_TEST = "1"
 
 ## 변경 이력
 
+### 저장소 소개 · 2027-01-01
+
+`docs/main-readme` · [문서 커밋 7a5f152](https://github.com/suabread/Sua_LLM/commit/7a5f152e6c644192521b5f340c19e59d9dc0c23e) · [PR #2](https://github.com/suabread/Sua_LLM/pull/2) · [소개 페이지 미리보기](https://github.com/suabread/Sua_LLM/blob/docs/main-readme/README.md)
+
+- `main`용 소개에 화면 너비와 테마에 따라 바뀌는 문서 비교 예시, 개발 버전 ZIP과 Windows 실행 방법을 담았습니다. 상세 사용법과 버전별 이력은 이 문서에 유지합니다.
+
 ### 1.7.0 · 2027-01-01
 
 `codex/sua-local-assistant` · [구현 커밋 cf7cf84](https://github.com/suabread/Sua_LLM/commit/cf7cf8408c5d8edecdd52b49a1a6ceb20d9e4482) · [PR #1](https://github.com/suabread/Sua_LLM/pull/1) · [검증 및 작업 기록](WORKLOG.md)
