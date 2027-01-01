@@ -7,7 +7,7 @@ from time import perf_counter
 
 import httpx
 
-from local_ai.assistant import automatic_mode, prepare
+from local_ai.assistant import automatic_mode, prepare_context
 from local_ai.engine import Engine, ModelError
 
 
@@ -48,7 +48,8 @@ async def evaluate():
             route = automatic_mode(follow_up, history)
             print(f"{i} / {len(CASES)}  expected={expected}  auto={route}", flush=True)
             for mode in ("fast", "deep"):
-                messages, _ = await prepare(engine.for_mode(mode), follow_up, history, [], [])
+                messages, _, _ = await prepare_context(
+                    engine.for_mode(mode), follow_up, history, [], [], deep=mode == "deep")
                 start = perf_counter()
                 # Use the same seed, temperature and token cap in both modes.
                 response = await engine.client.post("/v1/chat/completions", timeout=600, json={

@@ -1,0 +1,22 @@
+#task-editor {margin:0; border:0; padding:0; min-width:0}
+#task-editor label {display:block; margin-top:9px; font-size:13px; color:var(--muted)}
+#task-editor :is(input,textarea) {display:block; margin-top:4px; color:var(--ink); background:var(--raised);
+  border-color:var(--line); font-size:15px; padding:8px 10px}
+#task-editor textarea {min-height:80px; resize:vertical}
+#task-editor .task-block:focus-visible {outline:2px solid var(--accent); outline-offset:1px}
+#task-editor .step-header {gap:6px}
+#task-editor .step-header strong {flex:1; min-width:0; word-break:keep-all}
+#task-editor .step-number {flex:none}
+.step-controls {display:flex; flex:none; align-items:center; gap:2px}
+.step-controls button:last-child:not(:disabled) {color:var(--danger)}
+.step-controls button:disabled {opacity:.35}
+#agent .form-actions {flex-wrap:wrap; justify-content:end}
+#agent .form-actions > :first-child:not(:only-child) {margin-right:auto}
+#edit-guidance,#task-progress {word-break:keep-all}
+#task-results .result-target {display:block; font-size:13px; color:var(--muted); margin-bottom:5px}
+#task-results .result-body {max-height:24vh; overflow:auto}
+@media (max-width:420px) {
+  #agent .form-actions button {font-size:14px; padding:9px 11px}
+  #task-editor .task-block {padding:10px}
+  #task-editor :is(input,textarea) {font-size:16px}
+}

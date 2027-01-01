@@ -4,7 +4,8 @@
 // and the execution request identifies only the plan that was reviewed.
 const features = (() => {
   const agent = $("agent");
-  let plan, planning, executing = false;
+  const editor = $("task-editor");
+  let plan, planning, remaining, executing = false;
   const aliases = {
     files:"/files", read:"/read memo.md", write:"/write memo.md | 저장할 내용",
     index:"/index memo.md", launch:"/launch 계산기", search:"/search 검색어",
@@ -12,7 +13,7 @@ const features = (() => {
     workflow:"/workflow name.json"
   };
   function taskPage(page, title) {
-    for (const section of ["task-request", "task-review", "task-output"]) {
+    for (const section of ["task-request", "task-review", "task-revision", "task-output"]) {
       $(section).hidden = page !== section;
     }
     $("agent-title").textContent = title;
@@ -57,62 +58,150 @@ const features = (() => {
   agent.oncancel = event => { if (executing) event.preventDefault(); };
   agent.onclose = () => {
     planning?.abort();
-    plan = null;
+    plan = remaining = null;
+    $("task-revision").onsubmit = $("view-task").onclick = null;
+    editor.replaceChildren();
+    $("task-message").value = "";
     $("task-steps").replaceChildren();
     $("task-results").replaceChildren();
   };
   $("cancel-task").onclick = () => agent.close();
 
-  $("task-request").onsubmit = async event => {
-    event.preventDefault();
-    if ($("plan-task").disabled) return;
-    const message = $("task-message").value.trim();
-    if (!message) return errorText("task-error", "작업 내용을 입력해 주세요.");
+  function showPlan(result) {
+    const list = $("task-steps"), warnings = new Set();
+    list.replaceChildren();
+    result.steps.forEach((step, index) => {
+      const block = el("section", "task-block");
+      const header = el("div", "step-header");
+      header.append(el("span", "step-number", index + 1), el("strong", "", step.title));
+      block.append(header);
+      if (step.argument) block.append(el("bdi", "step-target", step.argument));
+      if (step.content) block.append(el("pre", "", step.content));
+      if (["search", "collect"].includes(step.tool)) {
+        warnings.add("위 검색어를 DuckDuckGo에 전송하며, 검색이 안 되면 한국어 위키백과에도 전송해요.");
+      }
+      if (step.tool === "workflow") warnings.add("등록한 워크플로가 그대로 실행돼요. 신뢰하는 파일인지 확인하세요.");
+      if (step.tool === "write") warnings.add("새 파일만 만들고 같은 이름의 파일은 덮어쓰지 않아요.");
+      list.append(block);
+    });
+    warnings.add("승인한 순서대로 실행하고 실패하면 멈춰요. 계획은 5분 동안 유효해요.");
+    $("task-notice").textContent = [...warnings].join(" ");
+    plan = result;
+    remaining = null;
+    $("task-revision").onsubmit = null;
+    editor.replaceChildren();
+    taskPage("task-review", "실행 계획 확인");
+    $("cancel-task").focus({preventScroll:true});
+  }
+
+  async function preview(path, payload, button) {
     const controller = planning = new AbortController();
-    $("plan-task").disabled = true;
-    $("plan-task").textContent = "계획 준비 중…";
+    const label = button.textContent;
+    button.disabled = editor.disabled = $("discard-edit").disabled = true;
+    button.textContent = "계획 준비 중…";
     errorText("task-error");
     try {
-      const result = await request("plan", "POST", {message}, controller.signal);
+      const result = await request(path, "POST", payload, controller.signal);
+      if (controller.signal.aborted) return;
       if (!result.id || !result.steps.length) throw new Error("실행할 수 있는 단계가 없어요.");
-      const list = $("task-steps");
-      list.replaceChildren();
-      const warnings = new Set();
-      result.steps.forEach((step, index) => {
-        const block = el("section", "task-block");
-        const header = el("div", "step-header");
-        header.append(el("span", "step-number", index + 1), el("strong", "", step.title));
-        block.append(header);
-        if (step.argument) block.append(el("bdi", "step-target", step.argument));
-        if (step.content) block.append(el("pre", "", step.content));
-        if (["search", "collect"].includes(step.tool)) {
-          warnings.add("위 검색어를 DuckDuckGo에 전송하며, 검색이 안 되면 한국어 위키백과에도 전송해요.");
-        }
-        if (step.tool === "workflow") warnings.add("등록한 워크플로가 그대로 실행돼요. 신뢰하는 파일인지 확인하세요.");
-        if (step.tool === "write") warnings.add("새 파일만 만들고 같은 이름의 파일은 덮어쓰지 않아요.");
-        list.append(block);
-      });
-      warnings.add("승인한 순서대로 진행하고, 실패하면 그 단계에서 멈춰요.");
-      $("task-notice").textContent = [...warnings].join(" ");
-      plan = result.id;
-      taskPage("task-review", "실행 계획 확인");
-      $("cancel-task").focus({preventScroll:true});
+      showPlan(result);
     } catch (error) {
       if (!controller.signal.aborted) errorText("task-error", error.message);
     } finally {
-      if (!controller.signal.aborted) {
-        $("plan-task").disabled = false;
-        $("plan-task").textContent = "계획 확인";
+      if (controller === planning) {
+        button.disabled = editor.disabled = $("discard-edit").disabled = false;
+        button.textContent = label;
       }
     }
+  }
+
+  $("task-request").onsubmit = event => {
+    event.preventDefault();
+    const message = $("task-message").value.trim();
+    if ($("plan-task").disabled) return;
+    if (!message) return errorText("task-error", "작업 내용을 입력해 주세요.");
+    preview("plan", {message}, $("plan-task"));
   };
 
-  function showResults(results) {
+  // Keep the server index when moving a row. No free-form tool names, output
+  // text or generated commands enter the revision request.
+  function editSteps() {
+    const source = remaining || plan;
+    if (!source || executing) return;
+    editor.replaceChildren();
+    const edits = source.steps.map((_, index) => ({index}));
+    function draw(focus = 0) {
+      editor.replaceChildren();
+      edits.forEach((edit, pos) => {
+        const step = source.steps[edit.index];
+        const block = el("section", "task-block");
+        block.tabIndex = -1;
+        block.setAttribute("aria-label", (pos + 1) + "단계 " + step.title);
+        const header = el("div", "step-header");
+        header.append(el("span", "step-number", pos + 1), el("strong", "", step.title));
+        const controls = el("div", "step-controls");
+        function action(icon, title, disabled, move) {
+          const button = iconButton(icon, (pos + 1) + "단계 " + title, () => {
+            edits.splice(pos, 1);
+            if (move) edits.splice(pos + move, 0, edit);
+            draw(Math.min(pos + move, edits.length - 1));
+          });
+          button.disabled = disabled;
+          controls.append(button);
+        }
+        action("up", "위로", pos === 0, -1);
+        action("down", "아래로", pos === edits.length - 1, 1);
+        action("delete", "제외", edits.length === 1, 0);
+        header.append(controls);
+        block.append(header);
+        function field(key, label, multiline = false) {
+          const wrap = el("label", "", label);
+          const input = el(multiline ? "textarea" : "input");
+          input.required = true;
+          input.maxLength = multiline ? 4000 : 200;
+          input.value = edit[key] ?? step[key];
+          input.oninput = () => { edit[key] = input.value; };
+          wrap.append(input);
+          block.append(wrap);
+        }
+        if (step.tool === "workflow") block.append(el("bdi", "step-target", step.argument));
+        else if (step.argument) {
+          field("argument", ["search", "collect"].includes(step.tool) ? "검색어" : "대상");
+        }
+        if (step.tool === "write") field("content", "저장할 내용", true);
+        editor.append(block);
+      });
+      editor.children[focus].focus();
+    }
+    $("edit-guidance").textContent = remaining
+      ? "완료한 단계는 제외했어요. 실패한 단계가 일부 실행됐을 수 있어요. 결과를 확인한 후 다시 승인하세요."
+      : "순서를 바꾸거나 단계를 제외하고, 대상과 내용을 수정하세요. 같은 파일을 쓰고 읽는다면 두 단계의 파일명을 맞춰 주세요.";
+    taskPage("task-revision", remaining ? "남은 단계 편집" : "단계 편집");
+    draw();
+    agent.scrollTop = 0;
+    $("task-revision").onsubmit = event => {
+      event.preventDefault();
+      if (!$("review-edit").disabled) preview("plan/revise", {id:source.id, edits}, $("review-edit"));
+    };
+  }
+  $("edit-task").onclick = $("resume-task").onclick = editSteps;
+  $("discard-edit").onclick = () => {
+    $("task-revision").onsubmit = null;
+    editor.replaceChildren();
+    if (remaining) taskPage("task-output", "작업 결과");
+    else taskPage("task-review", "실행 계획 확인");
+    $(remaining ? "resume-task" : "edit-task").focus();
+  };
+
+  function showResults(results, steps) {
     const list = $("task-results");
     list.replaceChildren();
-    for (const result of results) {
+    for (const [i, result] of results.entries()) {
       const block = el("section", result.ok ? "task-block" : "task-block failed");
-      block.append(el("strong", "", (result.ok ? "완료 · " : "실패 · ") + result.title), result.text);
+      const status = result.ok ? "완료" : "실패";
+      block.append(el("strong", "", (i + 1) + "단계 " + status + " · " + result.title));
+      if (steps[i].argument) block.append(el("bdi", "result-target", steps[i].argument));
+      block.append(el("div", "result-body", result.text));
       for (const link of result.links || []) {
         let url;
         try { url = new URL(link.url); } catch { continue; }
@@ -130,27 +219,38 @@ const features = (() => {
 
   $("execute-task").onclick = async () => {
     if (executing || !plan) return;
-    const id = plan;
+    const {id, steps} = plan;
     plan = null;
     executing = true;
-    $("execute-task").disabled = $("cancel-task").disabled = agent.querySelector(".dismiss").disabled = true;
+    $("execute-task").disabled = $("edit-task").disabled =
+      $("cancel-task").disabled = agent.querySelector(".dismiss").disabled = true;
     $("execute-task").textContent = "실행 중…";
     try {
       const result = await request("execute", "POST", {id, chat_id:state.current, project_id:state.projectId});
+      remaining = result.remaining;
+      $("task-message").value = "";
+      $("resume-task").hidden = !remaining;
+      const count = result.results.length;
+      $("task-progress").textContent = remaining
+        ? count + "단계에서 멈췄어요. 완료 " + (count - 1) + "개 · 미실행 " + (steps.length - count)
+          + "개. 이 창에서 5분 안에 남은 단계의 새 계획을 확인하세요."
+        : steps.length + "개 단계를 모두 마쳤어요.";
       refresh("documents").catch(error => notice(error.message));
-      showResults(result.results);
+      await openChat(result.chat_id);
+      showResults(result.results, steps);
       taskPage("task-output", "작업 결과");
       $("view-task").onclick = () => {
         agent.close();
         if (state.current !== result.chat_id) openChat(result.chat_id);
       };
-      await openChat(result.chat_id);
     } catch (error) {
+      $("task-message").value = "";
       taskPage("task-request", "작업 요청");
       errorText("task-error", error.message + " 실행 기록을 확인한 뒤 새로 계획해 주세요.");
     } finally {
       executing = false;
-      $("execute-task").disabled = $("cancel-task").disabled = agent.querySelector(".dismiss").disabled = false;
+      $("execute-task").disabled = $("edit-task").disabled =
+        $("cancel-task").disabled = agent.querySelector(".dismiss").disabled = false;
       $("execute-task").textContent = "승인하고 실행";
       refresh("chats").catch(error => notice(error.message));
     }

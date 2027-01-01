@@ -82,7 +82,8 @@ class ProjectAPITest(unittest.TestCase):
         self.assertNotIn("memory", done)
         self.assertEqual(self.client.get("memories").json(), [memory])
         first_prompt = self.engine.prompt
-        self.ask("계속하자", chat_id=first["chat_id"])
+        _, done = self.ask("내 기억 목록 알려 줘.", chat_id=first["chat_id"])
+        self.assertNotIn("recalled", done)
         for prompt in (first_prompt, self.engine.prompt):
             for text in ("반말", "한두 문장", "회의용기호"):
                 self.assertIn(text, prompt)
@@ -90,7 +91,11 @@ class ProjectAPITest(unittest.TestCase):
                 self.assertNotIn(text, prompt)
         self.ask("새 주제", project_id=self.project("지침 없는 프로젝트")["id"])
         self.assertNotIn("개인용기호", self.engine.prompt)
-        self.ask("일반 대화")
+        _, unrelated = self.ask("일반 대화")
+        self.assertNotIn("개인용메모", self.engine.prompt)
+        self.assertNotIn("recalled", unrelated)
+        _, overview = self.ask("내 기억 목록 알려 줘.")
+        self.assertEqual(overview["recalled"], [memory])
         self.assertIn("개인용메모", self.engine.prompt)
         self.assertIn("개인용기호", self.engine.prompt)
         self.assertNotIn("회의용기호", self.engine.prompt)

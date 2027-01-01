@@ -16,14 +16,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from .agent import agent_router
-from .assistant import automatic_mode, prepare
+from .assistant import automatic_mode, prepare_context
+from .calculation import calculate
 from .cloud import stream_cloud
 from .comparison import comparison_router
 from .engine import Engine, ModelError
 from .evidence import DocumentQuery, evidence_router
 from .extract import router as extract_router
 from .media import media_router
-from .memory import candidate
+from .memory import candidate, select_memories
 from .notes import notes_router
 from .projects import Identifier, projects_router
 from .providers import Providers, Remote, previous_turns
@@ -109,6 +110,10 @@ def event(kind, **data):
     return json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n"
 
 
+async def calculated_reply(answer):
+    yield answer
+
+
 def create_app(store=None, engine=None, *, provider_keys=None):
     store = store or load_store(ROOT / "data" / "sua.sqlite3")
     engine = engine or Engine(RUNTIME)
@@ -126,7 +131,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.7.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.8.0")
     providers = Providers(provider_keys)
     app.include_router(providers.router(engine))
     app.include_router(comparison_router(store, engine, providers, generating))
@@ -281,6 +286,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         history = current["messages"] if current else []
         remote = item.remote
         selected = engine
+        calculation = None
         if remote:
             if item.mode != "fast":
                 raise HTTPException(422, "자동 선택과 심층 사고는 로컬 모델에서 선택해 주세요.")
@@ -290,7 +296,11 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         else:
             if item.document_ids:
                 history = []
-            mode = automatic_mode(item.message, history) if item.mode == "auto" else item.mode
+            mode = item.mode
+            if mode == "auto":
+                if not project and not item.document_ids:
+                    calculation = calculate(item.message, history)
+                mode = "calc" if calculation else automatic_mode(item.message, history)
             if mode == "deep":
                 if not getattr(engine, "deep_ready", False):
                     raise HTTPException(422, "현재 로컬 모델은 심층 사고를 지원하지 않아요.")
@@ -310,17 +320,19 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                 except KeyError:
                     raise ModelError("선택한 문서가 삭제되었어요. 문서를 다시 선택하세요.") from None
             await selected.ensure()
-            memories = store.memories() if settings["use_memories"] else []
-            return await prepare(selected, item.message, history, memories, matches, settings,
-                                 focused=bool(item.document_ids))
+            memories = select_memories(item.message, store.memories()) if settings["use_memories"] else []
+            return await prepare_context(selected, item.message, history, memories, matches, settings,
+                                         focused=bool(item.document_ids), deep=mode == "deep")
 
         async def reply():
-            chat_id, sources, output = None, [], []
+            chat_id, sources, output, recalled = None, [], [], []
             try:
                 if remote:
                     stream = stream_cloud(remote.provider, remote.model, key, outgoing)
+                elif calculation:
+                    stream = calculated_reply(calculation)
                 else:
-                    messages, sources = await local_input()
+                    messages, sources, recalled = await local_input()
                     stream = selected.stream(messages)
                 async with aclosing(stream):
                     # Authentication errors must leave the prompt editable and
@@ -346,7 +358,10 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                     raise ModelError("빈 답변을 받았습니다. 질문을 바꾸어 다시 시도해 주세요.")
                 store.add_message(chat_id, "assistant", "".join(output), sources, model_tag=tag)
                 chat_id = None
-                yield event("done", **({} if remote else learn(store, item.message, settings["memory_mode"])))
+                details = {} if remote or calculation else learn(store, item.message, settings["memory_mode"])
+                if recalled:
+                    details["recalled"] = recalled
+                yield event("done", **details)
             except Exception as error:
                 LOG.warning("응답 실패 (%s)", type(error).__name__)
                 detail = str(error) if isinstance(error, ModelError) else "로컬 모델 응답에 실패했습니다. 다시 시도해 주세요."

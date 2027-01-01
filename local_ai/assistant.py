@@ -27,6 +27,12 @@ LENGTHS = {
     "long": "근거와 예시를 들어 단계별로 자세히 설명하세요.",
 }
 
+_OUTPUT_ONLY = re.compile(
+    r"(?:^|[\s.,!?])(숫자|이름|정답|결과|코드|JSON)만"
+    r"(?:\s*(?:(?:적어|알려|말해|답해|출력해|작성해)\s*)?(?:줘|주세요|라))?[.!?~\s]*$",
+    re.IGNORECASE,
+)
+
 
 def safe_text(text):
     return text.replace("<|", "< |").replace("|>", "| >")
@@ -39,6 +45,13 @@ def automatic_mode(question, history):
         return "deep"
     if re.search(r"코드|함수|알고리즘|프로그래밍|\b(?:code|function)\b|```", text) and re.search(
             r"분석|검토|최적화|오류|버그|수정|고쳐|구현|작성|\b(?:review|fix|optimize|implement)\b", text):
+        return "deep"
+    # A constrained plan needs more than a generic list of suggestions.
+    if re.search(r"조건|제약|동시에|겹치지|이내|한도|최소|최대", text) and re.search(
+            r"충족|만족|배치|배분|배정|조합|시간표|일정|최적|가능한지|비교", text):
+        return "deep"
+    if re.search(r"모순|반례|필요충분|경우의\s*수|단위\s*변환", text) and re.search(
+            r"찾아|구해|검토|판단|분석|계산|보여|확인", text):
         return "deep"
     # Avoid treating dates and phone numbers in ordinary writing tasks as arithmetic.
     arithmetic = re.sub(r"\b\d{2,4}[-/]\d{1,4}[-/]\d{1,4}", "", text)
@@ -67,9 +80,19 @@ def _recent_turns(history):
 
 
 async def prepare(engine, question, history, memories, sources, settings=None, *, focused=False):
+    """Keep the two-value interface for clients that only need messages and sources."""
+    messages, references, _ = await prepare_context(
+        engine, question, history, memories, sources, settings, focused=focused)
+    return messages, references
+
+
+async def prepare_context(engine, question, history, memories, sources, settings=None, *,
+                          focused=False, deep=False):
     """Drop old turns first. Persist only source excerpts actually sent to the model."""
     recent = _recent_turns(history)
     question = safe_text(question)
+    # For fast, single-pass responses, an extra output constraint can impede arithmetic.
+    output = _OUTPUT_ONLY.search(question) if deep else None
     facts = [re.sub(r"^(내 |나는 |내가 )", lambda m: {
         "내 ": "사용자의 ", "나는 ": "사용자는 ", "내가 ": "사용자가 ",
     }[m[0]], item["content"]) for item in memories]
@@ -78,6 +101,10 @@ async def prepare(engine, question, history, memories, sources, settings=None, *
     persona = INSTRUCTIONS + "\n" + LENGTHS[style.get("length", "normal")]
     if note := style.get("instructions"):
         persona += "\n사용자의 답변 방식 선호 사항\n" + safe_text(note)
+    if deep:
+        persona += ("\n조건이 바뀌면 최신 조건으로 다시 계산하고 이전 답을 그대로 쓰지 마세요. "
+                    "답변 전에 각 제약, 수량과 단위를 원래 질문에 대조하세요. "
+                    "충족할 수 없는 조건은 구체적으로 밝히고 요청한 형식으로 결과를 제시하세요.")
     if focused:
         persona += ("\n사용자가 직접 선택한 문서의 발췌문만 근거로 답하세요. 각 사실 뒤에 해당 번호를 [1]처럼 붙이세요."
                     " 발췌문에 없는 정보는 '선택한 자료에서 확인할 수 없습니다'라고 밝히고 추측하지 마세요."
@@ -102,12 +129,17 @@ async def prepare(engine, question, history, memories, sources, settings=None, *
             system += "\n이번 참고 문서에서 확인한 문장 끝에만 해당 번호를 [1]처럼 붙이세요. 근거가 없거나 자료가 서로 다르면 명시하세요."
             system += "\n참고 문서\n" + safe_text(json.dumps(docs, ensure_ascii=False))
         system += "\n사용자에 대한 정보는 '별명은 …'처럼 주어를 생략해 답하세요. " + TONES[style.get("tone", "warm")]
+        if output and not refs:
+            # Repeat only the recognized output type, never a free-form part of the question.
+            system += f"\n최종 응답에는 {output[1]}만 출력하세요. 인사, 설명, 강조 표시와 코드 블록 기호를 붙이지 마세요."
+            if output[1] in ("숫자", "이름"):
+                system += " 단위와 항목명을 생략하고 요청한 순서대로 값만 나열하세요."
         messages = [{"role": "system", "content": system}]
         if turns_kept:
             messages.extend(recent[-2 * turns_kept:])
         messages.append({"role": "user", "content": question})
         if await engine.count(messages) <= budget:
-            best = messages, refs
+            best = messages, refs, memories[:memories_kept]
             low = keep + 1
         else:
             high = keep - 1

@@ -36,6 +36,11 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
+    def revise(self, plan, edits, status=200):
+        response = self.client.post("/api/plan/revise", json={"id": plan["id"], "edits": edits})
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
     def mock_transport(self, module, handler):
         def client(**kwargs):
             return httpx.Client(transport=httpx.MockTransport(handler), **kwargs)
@@ -130,6 +135,83 @@ class AgentTest(unittest.TestCase):
         self.assertEqual((self.workspace / "원본.md").read_text("utf-8"), "원본")
         self.assertFalse((self.workspace / "다른.md").exists())
 
+    def test_six_steps_validate_before_any_execution(self):
+        steps = ["/files", "/write 하나.md | 하나", "/read 하나.md", "/index 하나.md",
+                 "/write 둘.md | 둘", "/index 둘.md"]
+        self.plan("\n".join(steps + ["/files"]), 400)
+        self.plan("/write Same.txt | 하나\n/write same.txt | 둘", 400)
+        plan = self.plan("\n".join(steps))
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.assertEqual(len(plan["steps"]), 6)
+        result = self.execute(plan)
+        self.assertEqual([r["ok"] for r in result["results"]], [True] * 6)
+        self.assertNotIn("remaining", result)
+        self.assertEqual(len(self.store.documents()), 2)
+
+    def test_revise_selects_and_reorders_existing_steps_with_fresh_approval(self):
+        plan = self.plan("/search 무시할 검색어\n/read 원래.md\n/write 원래.md | 초안")
+        for edits, status in [
+            ([], 422), ([{"index": True}], 422), ([{"index": -1}], 422),
+            ([{"index": 3}], 400), ([{"index": 2}, {"index": 2}], 400),
+            ([{"index": 1, "tool": "write"}], 422), ([{"index": 1, "content": "새 본문"}], 400),
+            ([{"index": 2, "content": ""}], 400), ([{"index": 1, "argument": "../밖.md"}], 400),
+        ]:
+            with self.subTest(edits=edits):
+                self.revise(plan, edits, status)
+        content = "내용 | 첫째\n/search 실행 금지"
+        revised = self.revise(plan, [{"index": 2, "argument": "수정.md", "content": content},
+                                     {"index": 1, "argument": "수정.md"}])
+        self.assertNotEqual(plan["id"], revised["id"])
+        self.assertEqual([s["tool"] for s in revised["steps"]], ["write", "read"])
+        self.execute(plan, 409)
+        self.revise(plan, [{"index": 0}], 409)
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.assertEqual(self.store.chats(), [])
+        result = self.execute(revised)
+        self.assertEqual(result["results"][1]["text"].splitlines(), content.splitlines())
+        self.execute(revised, 409)
+        message = self.store.chat(result["chat_id"])["messages"][0]["content"]
+        self.assertIn("수정.md", message)
+        self.assertNotIn("무시할 검색어", message)
+
+    def test_retry_is_review_only_excludes_completed_steps_and_binds_chat_and_project(self):
+        plan = self.plan("/write 하나.txt | 하나\n/read 없음.txt\n/index 하나.txt")
+        original = self.execute(plan)
+        chat_id = original["chat_id"]
+        remaining = original["remaining"]
+        self.assertEqual([s["tool"] for s in remaining["steps"]], ["read", "index"])
+        self.execute(remaining, 409, chat_id=chat_id)
+        self.revise(remaining, [{"index": 2}], 400)
+        self.revise(remaining, [{"index": 0, "tool": "write"}], 422)
+        approved = self.revise(remaining, [{"index": 0, "argument": "하나.txt"}, {"index": 1}])
+        self.revise(remaining, [{"index": 0}], 409)
+        self.assertEqual(self.store.documents(), [])
+        self.execute(approved, 409)
+        self.execute(approved, 409, chat_id=self.store.create_chat("다른 대화")["id"])
+        project_id = self.store.create_project("이동할 곳", "", [])["id"]
+        self.store.move_chat(chat_id, project_id)
+        self.execute(approved, 409, chat_id=chat_id)
+        self.store.move_chat(chat_id, None)
+        result = self.execute(approved, chat_id=chat_id)
+        self.assertEqual(result["chat_id"], chat_id)
+        self.assertEqual([r["ok"] for r in result["results"]], [True, True])
+        self.assertEqual(len(self.store.documents()), 1)
+        self.assertEqual(len(self.store.chat(chat_id)["messages"]), 4)
+        self.execute(approved, 409, chat_id=chat_id)
+
+    def test_failure_at_last_step_and_exact_expiration_of_revision(self):
+        with patch("local_ai.agent.time") as clock:
+            clock.monotonic.return_value = 10
+            plan = self.plan("/files\n/read 없음.txt")
+            remaining = self.execute(plan)["remaining"]
+            self.assertEqual(len(remaining["steps"]), 1)
+            clock.monotonic.return_value = 310
+            self.revise(remaining, [{"index": 0}], 409)
+            second = self.plan("/files")
+            clock.monotonic.return_value = 610
+            self.revise(second, [{"index": 0}], 409)
+            self.execute(second, 409)
+
     def test_expiry_duplicate_and_single_use(self):
         with patch("local_ai.agent.time") as clock:
             clock.monotonic.return_value = 100
@@ -177,6 +259,24 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(results[0]["links"], [{"title": "자료", "url": "https://example.invalid/info"}])
         self.assertEqual(len(self.store.documents()), 1)
         self.assertIn("둘째 검색", self.store.documents()[0]["name"])
+
+    def test_recovery_does_not_repeat_web_requests_or_send_before_reapproval(self):
+        queries = []
+
+        def respond(request):
+            queries.append(request.url.params["q"])
+            return httpx.Response(200, text=(
+                '<a class="result__a" href="https://example.invalid/info">자료</a>'
+                '<a class="result__snippet">설명</a>'))
+
+        self.mock_transport("search", respond)
+        failed = self.execute(self.plan("/search 한 번만\n/read 없음.txt\n/search 미승인 수정 전"))
+        self.assertEqual(queries, ["한 번만"])
+        review = self.revise(failed["remaining"], [{"index": 1, "argument": "다시 확인한 검색어"}])
+        self.assertEqual(queries, ["한 번만"])
+        self.assertEqual(review["steps"][0]["argument"], "다시 확인한 검색어")
+        self.execute(review, chat_id=failed["chat_id"])
+        self.assertEqual(queries, ["한 번만", "다시 확인한 검색어"])
 
     def test_comfy_status_and_workflow_are_bound_to_reviewed_json(self):
         paths = []

@@ -228,10 +228,11 @@ function makeReply(tag) {
       waiting.remove();
       answer.append(text);
     },
-    finish(text, sources = [], memory, pair) {
+    finish(text, sources = [], memory, pair, recalled) {
       answer.classList.remove("pending");
       renderMarkdown(answer, text);
       if (sources?.length) evidence.references(reply, answer, sources);
+      if (recalled?.length) showRecalled(reply, recalled);
       if (text) {
         const actions = el("div", "reply-actions");
         actions.append(copyButton(text), notes.button(text, "markdown", pair?.question));
@@ -362,6 +363,12 @@ async function refresh(kind) {
   if (kind === "chats") updateHistory();
   else {
     if (kind === "memories") {
+      for (const entry of $("messages").querySelectorAll(".recalled li[data-id]")) {
+        if (!data.some(m => m.id === entry.dataset.id && m.content === entry.textContent)) {
+          entry.textContent = unavailableMemory;
+          delete entry.dataset.id;
+        }
+      }
       const saved = $("messages").querySelector('.memory-card[data-status="saved"]');
       if (saved?.dataset.id && !data.some(item => item.id === saved.dataset.id &&
           item.content === saved.querySelector(".memory-value")?.textContent)) saved.remove();
@@ -417,7 +424,7 @@ async function submit(event) {
   const data = {chat_id:state.current, project_id:state.projectId, message, ...selection,
     ...evidence.payload(selection.remote)};
   const originalTitle = $("chat-title").textContent;
-  let text = "", sources = [], started = false, complete = false, memory;
+  let text = "", sources = [], started = false, complete = false, memory, recalled;
   const before = $("messages").childElementCount;
   input.value = "";
   notice();
@@ -460,6 +467,7 @@ async function submit(event) {
       if (event.type === "done") {
         complete = true;
         memory = event.memory;
+        recalled = event.recalled;
       }
     }
     if (!complete) throw new Error("응답 연결이 종료됐어요.");
@@ -482,7 +490,7 @@ async function submit(event) {
     const following = atBottom();
     if (started) {
       const pair = {chat_id:state.current, index:before + 1, question:message};
-      reply.finish(text, sources, memory, pair);
+      reply.finish(text, sources, memory, pair, recalled);
     }
     setRequest(null);
     if (following) jump();
@@ -497,6 +505,34 @@ input.onkeydown = event => {
     if (!state.request) $("composer").requestSubmit();
   }
 };
+
+// This list lives only in the current view. Never add personal facts to the transcript.
+const unavailableMemory = "수정되거나 삭제된 기억입니다.";
+function showRecalled(reply, items) {
+  const details = el("details", "recalled"), list = el("ul");
+  details.append(el("summary", "", "모델에 전달한 기억 " + items.length + "개"), list);
+  const manage = el("button", "manage-memory", "기억 관리");
+  manage.onclick = () => openLibrary("memories");
+  details.append(manage);
+  details.ontoggle = async () => {
+    list.replaceChildren();
+    if (!details.open) return;
+    try {
+      const current = await request("memories");
+      if (!details.open || !details.isConnected) return;
+      const rows = items.map(item => {
+        const present = current.some(m => m.id === item.id && m.content === item.content);
+        const row = el("li", "", present ? item.content : unavailableMemory);
+        if (present) row.dataset.id = item.id;
+        return row;
+      });
+      list.replaceChildren(...rows);
+    } catch {
+      list.textContent = "기억을 확인할 수 없어요. 닫고 다시 열어 주세요.";
+    }
+  };
+  reply.append(details);
+}
 
 function showMemoryCard(reply, memory) {
   const titles = {

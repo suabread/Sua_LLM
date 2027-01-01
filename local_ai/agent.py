@@ -5,6 +5,7 @@ import json
 import logging
 import secrets
 import time
+from dataclasses import dataclass
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .assistant import safe_text
 from .projects import ChatTarget
 from .tools import TOOLS, Toolbox
+
+
+MAX_STEPS = 6
 
 
 class RequestPlan(BaseModel):
@@ -23,10 +27,32 @@ class Execute(ChatTarget):
     id: str = Field(min_length=20, max_length=80)
 
 
+class StepEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    index: int = Field(strict=True, ge=0, lt=MAX_STEPS)
+    argument: str | None = Field(default=None, max_length=200)
+    content: str | None = Field(default=None, max_length=4000)
+
+
+class Revision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=20, max_length=80)
+    edits: list[StepEdit] = Field(min_length=1, max_length=MAX_STEPS)
+
+
+@dataclass
+class Plan:
+    expires: float
+    steps: list[dict]
+    # After a failure the remaining steps need a fresh preview before execution.
+    message: str | None
+    target: tuple[str, str | None] | None
+
+
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["steps"],
     "properties": {
-        "steps": {"type": "array", "maxItems": 3, "items": {
+        "steps": {"type": "array", "maxItems": MAX_STEPS, "items": {
             "type": "object", "additionalProperties": False,
             "required": ["tool", "argument", "content"],
             "properties": {"tool": {"type": "string", "enum": list(TOOLS)},
@@ -38,8 +64,8 @@ SCHEMA = {
 
 async def plan_with_model(engine, message):
     definitions = "\n".join(f"{k} = {v[0]} ({v[1]})" for k, v in TOOLS.items())
-    system = """당신은 수아의 작업 계획기입니다. 입력에 명시된 작업만 순서대로 계획하세요.
-최대 3단계입니다. 요청하지 않은 도구는 추가하지 마세요. 실행 결과를 예측하지 마세요.
+    system = f"""당신은 수아의 작업 계획기입니다. 입력에 명시된 작업만 순서대로 계획하세요.
+최대 {MAX_STEPS}단계입니다. 요청하지 않은 도구는 추가하지 마세요. 실행 결과를 예측하지 마세요.
 파일 삭제, 덮어쓰기, 명령줄, 지원하지 않는 기능이나 모호한 요청은 빈 steps로 거절하세요.
 argument에는 파일명, 도형명, 앱 이름, 검색어 중 하나만 넣으세요. 인자가 없으면 빈 문자열입니다.
 write에서만 content에 본문을 넣습니다. 검색어에 개인 정보나 파일 내용을 추가하지 마세요.
@@ -79,6 +105,34 @@ def agent_router(store, engine, busy):
     pending = {}
     router.get("/tools")(box.describe)
 
+    def issue(steps, message, target=None, *, replacing=None):
+        written = set()
+        for index, step in enumerate(steps):
+            if index and step == steps[index - 1]:
+                raise ValueError("똑같은 단계가 연속으로 있어요. 중복을 제거해 주세요.")
+            if step["tool"] == "write":
+                name = step["argument"].casefold()
+                if name in written:
+                    raise ValueError("같은 파일을 두 번 만들 수 없어요. 파일명을 확인해 주세요.")
+                written.add(name)
+        if replacing is not None:
+            del pending[replacing]
+        now = time.monotonic()
+        for key in list(pending):
+            if pending[key].expires <= now:
+                del pending[key]
+        if len(pending) >= 32:
+            del pending[next(iter(pending))]
+        plan_id = secrets.token_urlsafe(24)
+        pending[plan_id] = Plan(now + 300, steps, message, target)
+        return {"id": plan_id, "steps": steps}
+
+    def lookup(plan_id):
+        plan = pending.get(plan_id)
+        if not plan or plan.expires <= time.monotonic():
+            raise HTTPException(409, "만료되었거나 처리된 계획입니다. 다시 요청해 주세요.")
+        return plan
+
     @router.post("/plan")
     async def plan(item: RequestPlan):
         if item.message.startswith("/"):
@@ -92,23 +146,41 @@ def agent_router(store, engine, busy):
                 except Exception as exc:
                     logging.getLogger(__name__).warning("계획 생성 실패 (%s)", type(exc).__name__)
                     raise HTTPException(503, "작업 계획을 만들지 못했습니다. 요청을 짧게 하거나 /명령을 사용하세요.") from None
-        if not isinstance(proposed, list) or not 1 <= len(proposed) <= 3:
-            raise ValueError("지원하는 작업을 한 번에 1~3개 지정해 주세요.")
+        if not isinstance(proposed, list) or not 1 <= len(proposed) <= MAX_STEPS:
+            raise ValueError(f"지원하는 작업을 한 번에 1~{MAX_STEPS}개 지정해 주세요.")
         steps = []
         for step in proposed:
             if (not isinstance(step, dict) or step.keys() != {"tool", "argument", "content"}
                     or not all(isinstance(v, str) for v in step.values())):
                 raise ValueError("작업 내용을 다시 확인해 주세요.")
             steps.append(box.validate(**step))
-        now = time.monotonic()
-        for key in list(pending):
-            if pending[key][0] < now:
-                del pending[key]
-        if len(pending) >= 32:
-            del pending[next(iter(pending))]
-        plan_id = secrets.token_urlsafe(24)
-        pending[plan_id] = now + 300, item.message, steps
-        return {"id": plan_id, "steps": steps}
+        return issue(steps, item.message)
+
+    @router.post("/plan/revise")
+    async def revise(item: Revision):
+        # Never parse a file or tool result as another command. Edits refer to
+        # original indices and cannot introduce another tool or duplicate a step.
+        original = lookup(item.id)
+        seen, steps = set(), []
+        for edit in item.edits:
+            if edit.index >= len(original.steps) or edit.index in seen:
+                raise ValueError("단계 번호와 중복을 확인해 주세요.")
+            seen.add(edit.index)
+            old = original.steps[edit.index]
+            tool = old["tool"]
+            if edit.content is not None and tool != "write":
+                raise ValueError("새 파일을 작성할 때만 본문을 바꿀 수 있어요.")
+            if tool in ("files", "comfy", "workflow") and edit.argument is not None:
+                raise ValueError("이 단계의 대상은 변경할 수 없어요.")
+            step = box.validate(tool, old["argument"] if edit.argument is None else edit.argument,
+                                old["content"] if edit.content is None else edit.content)
+            if tool == "workflow" and step != old:
+                raise ValueError("등록된 워크플로가 변경됐어요. 작업을 새로 요청해 주세요.")
+            steps.append(step)
+        message = "수정한 계획" if not original.target else "남은 작업"
+        for i, step in enumerate(steps, 1):
+            message += f"\n{i}. {step['title']} {step['argument']}".rstrip()
+        return issue(steps, message, original.target, replacing=item.id)
 
     @router.post("/execute")
     async def execute(item: Execute):
@@ -116,10 +188,13 @@ def agent_router(store, engine, busy):
             raise HTTPException(409, "다른 작업을 마친 뒤 시도해 주세요.")
         async with busy:
             current, _ = item.resolve(store)
-            plan = pending.pop(item.id, None)
-            if not plan or plan[0] < time.monotonic():
-                raise HTTPException(409, "만료되었거나 처리된 계획입니다. 다시 요청해 주세요.")
-            _, message, steps = plan
+            plan = lookup(item.id)
+            if plan.message is None:
+                raise HTTPException(409, "남은 단계의 새 계획을 먼저 확인해 주세요.")
+            if plan.target and (not current or plan.target != (current["id"], current.get("project_id"))):
+                raise HTTPException(409, "남은 작업은 처음 실행한 대화와 프로젝트에서만 이어갈 수 있어요.")
+            del pending[item.id]
+            message, steps = plan.message, plan.steps
             chat = current or store.create_chat("작업 · " + message[:38], item.project_id)
             cid = chat["id"]
             results = []
@@ -139,6 +214,9 @@ def agent_router(store, engine, busy):
                 summary.append("실패한 단계 이후의 작업은 실행하지 않았습니다.")
             store.add_message(cid, "user", "[작업] " + message)
             store.add_message(cid, "assistant", "\n\n".join(summary))
-            return {"chat_id": cid, "results": results}
+            response = {"chat_id": cid, "results": results}
+            if not results[-1]["ok"]:
+                response["remaining"] = issue(steps[len(results) - 1:], None, (cid, chat.get("project_id")))
+            return response
 
     return router

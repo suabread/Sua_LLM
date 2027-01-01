@@ -13,6 +13,8 @@ from uuid import uuid4
 
 import numpy as np
 
+from .memory import MEMORY_LIMIT
+
 
 _DEFAULT_SETTINGS = {
     "tone": "warm",
@@ -465,7 +467,7 @@ class Store:
         if result is None:
             raise ValueError("이미 저장된 기억입니다.")
         if result["status"] == "full":
-            raise ValueError("기억은 최대 12개까지 저장할 수 있습니다.")
+            raise ValueError(f"기억은 최대 {MEMORY_LIMIT}개까지 저장할 수 있습니다.")
         return dict(id=result["id"], content=result["content"])
 
     def update_memory(self, item_id: str, content: str) -> dict:
@@ -488,7 +490,7 @@ class Store:
                 return None
             if slot and any(text.startswith(slot) for text in existing):
                 return dict(status="conflict", content=content)
-            if len(existing) >= 12:
+            if len(existing) >= MEMORY_LIMIT:
                 return dict(status="full", content=content)
             if not auto:
                 return dict(status="suggest", content=content)

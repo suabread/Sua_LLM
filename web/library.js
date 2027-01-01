@@ -9,10 +9,14 @@ const {renderLibrary, openLibrary} = (() => {
 
   function renderLibrary() {
     const docs = activeKind === "documents";
-    const list = $("items"), query = docs ? normalize(filter.value.trim()) : "";
+    const list = $("items"), query = normalize(filter.value.trim());
+    const words = query.split(/\s+/);
     list.replaceChildren();
     for (const item of state[activeKind]) {
-      if (query && !normalize(item.name).includes(query)) continue;
+      if (query) {
+        const value = normalize(docs ? item.name : item.content);
+        if (docs ? !value.includes(query) : !words.every(word => value.includes(word))) continue;
+      }
       const row = el("div", "item");
       if (docs) {
         const open = el("button", "open-document");
@@ -30,12 +34,14 @@ const {renderLibrary, openLibrary} = (() => {
       row.append(removeButton(activeKind, item));
       list.append(row);
     }
-    if (docs) {
-      $("library-count").textContent = query ? list.childElementCount + "개 일치"
-        : state.documents.length + " / 128개";
+    const count = state[activeKind].length;
+    $("library-search").hidden = !docs && !count;
+    $("library-count").textContent = query ? list.childElementCount + "개 일치" : count + " / 128개";
+    if (!list.childElementCount) {
+      const empty = docs ? "보관함이 비어 있어요." : "저장된 기억이 없어요.";
+      const missing = docs ? "일치하는 문서가 없어요." : "일치하는 기억이 없어요.";
+      list.append(el("p", "empty", query && count ? missing : empty));
     }
-    if (!list.childElementCount) list.append(el("p", "empty", query ? "일치하는 문서가 없어요."
-      : docs ? "보관함이 비어 있어요." : "저장된 기억이 없어요."));
   }
 
   function controls() {
@@ -66,13 +72,18 @@ const {renderLibrary, openLibrary} = (() => {
     $("library-title").textContent = docs ? "문서 보관함" : "내 기억";
     $("library-description").textContent = docs
       ? "이 PC에서 텍스트만 추출합니다. 내용을 확인하고 저장하면 수아가 문서를 검색할 수 있어요."
-      : "취향이나 정보를 최대 12개까지 저장할 수 있어요. 답변에 기억을 활용할지는 수아 설정에서 선택하세요.";
+      : "이 PC에 최대 128개까지 저장해요. 기억 활용을 켜면 질문에 맞는 기억과 답변 선호를 최대 12개까지 참고해요.";
     if (state.projectId) {
       $("library-description").textContent = docs
         ? "일반 대화와 공유하는 보관함입니다. 새 문서는 저장한 뒤 프로젝트 설정에서 선택하세요. 삭제하면 모든 프로젝트에서 사라집니다."
         : "일반 대화에서 사용할 개인 기억을 관리합니다. 프로젝트 대화는 개인 기억을 읽거나 새로 저장하지 않아요.";
     }
-    $("file-options").hidden = $("library-search").hidden = !docs;
+    $("file-options").hidden = !docs;
+    $("memory-label").hidden = docs;
+    $("library-entries-title").textContent = docs ? "저장한 문서" : "저장한 기억";
+    filter.placeholder = docs ? "제목으로 찾기" : "기억에서 단어로 찾기";
+    filter.setAttribute("aria-label", docs ? "문서 제목 검색" : "기억 내용 검색");
+    filter.maxLength = docs ? 255 : 300;
     title.required = docs;
     field.maxLength = docs ? 200000 : 300;
     field.placeholder = docs ? "문서 내용을 붙여 넣거나 불러온 본문을 확인하세요." : "예시) 요약은 세 문장으로 작성해 줘.";
@@ -90,9 +101,14 @@ const {renderLibrary, openLibrary} = (() => {
   $("attach").onclick = () => { openLibrary("documents"); file.click(); };
   filter.oninput = renderLibrary;
   filter.onkeydown = event => {
-    if (event.key === "Enter" && !event.isComposing) {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && filter.value) {
       event.preventDefault();
-      $("items").querySelector(".open-document")?.click();
+      filter.value = "";
+      renderLibrary();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      $("items").querySelector(".open-document, .edit-memory")?.click();
     }
   };
   form.onkeydown = event => {

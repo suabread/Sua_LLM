@@ -12,7 +12,8 @@ const models = (() => {
   const label = value => {
     if (!value) return "";
     const [provider, model] = value.split(":");
-    if (provider === "local") return "수아 · " + ({deep:"심층 사고", auto:"자동 선택", fast:"빠른 답변"}[model] || model);
+    if (provider === "local") return "수아 · " + ({deep:"심층 사고", auto:"자동 선택", fast:"빠른 답변",
+      calc:"로컬 계산기"}[model] || model);
     return (labels[provider] || "외부 API") + " · " + model;
   };
   function draw() {
@@ -73,7 +74,7 @@ const models = (() => {
       "spark", !selected && mode === "deep", () => use(null, "deep"));
     deep.id = "local-deep";
     deep.disabled = !catalog.deep;
-    const auto = option("자동 선택", "계산과 코드 검토는 심층 사고로, 일상 대화는 빠르게", "adjust",
+    const auto = option("자동 선택", "수식은 로컬 계산기로, 복잡한 조건과 코드 검토는 심층 사고로", "adjust",
       !selected && mode === "auto", () => use(null, "auto"));
     auto.id = "local-auto";
     auto.disabled = !catalog.deep;

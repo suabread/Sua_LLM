@@ -142,8 +142,8 @@ class StoreTest(unittest.TestCase):
                 return False
 
         with ThreadPoolExecutor(max_workers=4) as workers:
-            self.assertEqual(sum(workers.map(add, range(16))), 12)
-        self.assertEqual(len(self.db.memories()), 12)
+            self.assertEqual(sum(workers.map(add, range(132))), 128)
+        self.assertEqual(len(self.db.memories()), 128)
 
     def test_settings_upgrade_preserves_older_data(self):
         previous = self.path.with_name("previous.db")
@@ -182,7 +182,7 @@ class StoreTest(unittest.TestCase):
     def test_edit_and_learn_validations_at_quota(self):
         item = self.db.add_memory("처음")
         key = item["id"]
-        for i in range(11):
+        for i in range(127):
             self.db.add_memory(f"기억 {i}")
         with self.assertRaises(KeyError):
             self.db.update_memory("missing", "다른 내용")
@@ -204,7 +204,7 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(self.db.learn_memory("새 정보", None, auto=auto),
                              dict(status="full", content="새 정보"))
         self.assertIn(modified, Store(self.path).memories())
-        self.assertEqual(len(self.db.memories()), 12)
+        self.assertEqual(len(self.db.memories()), 128)
 
     def test_learning_suggestion_duplicate_and_concurrent_slot(self):
         slot = "내 별명은 "

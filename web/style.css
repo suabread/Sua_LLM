@@ -150,6 +150,8 @@ footer {padding:13px 15px max(15px,env(safe-area-inset-bottom)); text-align:cent
 .snippet button {margin-left:auto}
 pre {margin:0; padding:16px; overflow:auto; letter-spacing:normal; font:14px/1.65 Consolas,monospace; tab-size:4}
 .reply details {border:1px solid var(--line); border-radius:10px; padding:8px 13px; font-size:14px; margin:14px 0}
+.recalled ul {margin:10px 0 4px; padding-left:21px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere}
+.recalled .manage-memory {padding:6px 9px; margin-left:-6px; color:var(--accent)}
 summary {cursor:pointer; font-weight:550; color:#495572}
 .source {padding:9px 0; color:var(--muted); white-space:pre-wrap}
 .reply-actions {display:flex; gap:3px; margin:7px 0 0 -5px}

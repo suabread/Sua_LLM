@@ -3,6 +3,7 @@
 import asyncio
 import os
 from pathlib import Path
+import random
 import socket
 from tempfile import TemporaryDirectory
 import threading
@@ -60,7 +61,16 @@ class BrowserFixture(unittest.TestCase):
         self.store = Store(Path(tmp) / "browser.sqlite3")
         app = create_app(self.store, BrowserEngine())
         sock = self.enterContext(socket.socket())
-        sock.bind(("127.0.0.1", 0))
+        # Port 0 can pick a browser-blocked service port on hosts with a low
+        # dynamic range. Bind once and hand the same listening socket to uvicorn.
+        for port in random.sample(range(49152, 65536), 32):
+            try:
+                sock.bind(("127.0.0.1", port))
+                break
+            except OSError:
+                continue
+        else:
+            self.fail("Could not bind a loopback port for the browser test")
         base = f"http://127.0.0.1:{sock.getsockname()[1]}"
         server = uvicorn.Server(uvicorn.Config(
             app, log_config=None, access_log=False, ws="none", timeout_graceful_shutdown=2

@@ -42,6 +42,17 @@
   width:17px; height:17px; color:var(--muted); pointer-events:none;
 }
 #document-filter {padding:10px 12px 10px 36px; font-size:14px; background:var(--paper); border-color:var(--line)}
+#memory-label {display:block; margin-bottom:8px; font-size:16px; font-weight:650}
+#library-description {word-break:keep-all}
+#library:not(.is-documents)[open],#library:not(.is-documents) :is(.library-body,.library-entries) {
+  display:flex; flex-direction:column; min-height:0;
+}
+#library:not(.is-documents) {max-height:calc(100dvh - 32px)}
+#library:not(.is-documents) .library-entries {margin-top:18px; padding-top:16px; border-top:1px solid var(--line)}
+#library:not(.is-documents) #items {margin-top:8px; min-height:72px; max-height:38dvh; overflow-y:auto; overscroll-behavior:contain}
+#library:not(.is-documents) .item:first-child {border:0}
+#library:not(.is-documents) .item > span {min-width:0; font-size:14px; line-height:1.6}
+#library:not(.is-documents) .item .icon:focus-visible {outline-offset:-3px}
 .is-documents .item {padding:5px 0; gap:5px}
 .is-documents .item:first-child {border-top:none}
 .is-documents .item .icon {width:36px; height:36px}
@@ -61,7 +72,8 @@
   .is-documents .library-entries {padding:15px 0 0; margin-top:16px; border:0; border-top:1px solid var(--line)}
   #choose-file {padding:10px 6px; gap:3px; margin-block:10px}
   #file-formats {text-wrap:balance}
-  #library.is-documents :is(input,textarea) {font-size:16px}
+  #library :is(input,textarea) {font-size:16px}
+  #library:not(.is-documents) {padding:17px; max-height:calc(100dvh - 20px)}
   .is-documents #content {height:108px}
   .is-documents #items {max-height:none; overflow:visible}
   #import-progress {padding:8px}
