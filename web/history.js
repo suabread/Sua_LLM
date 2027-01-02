@@ -5,8 +5,9 @@
 const chatContext = (() => {
   const dialog = $("chat-context"), field = $("context-filter"), results = $("context-results");
   const auto = $("context-auto"), opener = $("open-context"), messages = $("messages");
-  const pinned = $("context-pinned"), all = $("context-all");
-  let config, transcript, onlyPins, loading, saving = false;
+  const pinned = $("context-pinned"), all = $("context-all"), summary = $("context-summary");
+  const statuses = {updated:"변경됨", current:"기록", conflict:"확인 필요", withdrawn:"철회됨"};
+  let config, transcript, conditions, filter, loading, saving = false;
 
   function mark(button, index) {
     const fixed = config.pins.includes(index);
@@ -93,21 +94,56 @@ const chatContext = (() => {
     reply.append(group);
   }
 
+  function conditionCard(item) {
+    const box = el("section", "condition " + item.status);
+    const heading = el("h3");
+    heading.append(el("span", "", item.topic + " · " + item.field), el("small", "", statuses[item.status]));
+    box.append(heading);
+    item.entries.forEach(({index, excerpt}, i) => {
+      const link = el("button", "context-link");
+      const label = (i ? "이전" : "최근") + " · " + (index + 1) + "번째 메시지";
+      link.append(el("small", "", label), el("span", "", excerpt));
+      link.onclick = () => locate(index, excerpt);
+      box.append(link);
+    });
+    return box;
+  }
+
+  function disputes(reply, conflicts) {
+    const group = el("details", "review-notes review-warning");
+    group.open = true;
+    group.append(el("summary", "", "확인이 필요한 조건 " + conflicts.length + "개"),
+      el("p", "", "같은 항목에 서로 다른 기록이 있어요. 원문을 확인하고 사용할 값을 알려 주세요."));
+    for (const item of conflicts) group.append(conditionCard(item));
+    reply.append(group);
+  }
+
   function render(keepScroll = false) {
     if (!transcript) return;
     const scroll = keepScroll ? results.scrollTop : 0, query = field.value.trim().toLowerCase();
     const visible = keepScroll ? results.querySelectorAll(".context-row").length : 0;
     const focused = keepScroll && results.contains(document.activeElement) ? document.activeElement.dataset.index : null;
+    all.setAttribute("aria-pressed", String(filter === all));
+    pinned.setAttribute("aria-pressed", String(filter === pinned));
+    summary.setAttribute("aria-pressed", String(filter === summary));
+    results.replaceChildren();
+    if (filter === summary) {
+      const items = conditions.filter(item => [item.topic, item.field, statuses[item.status],
+        ...item.entries.map(e => e.excerpt)].some(text => text.toLowerCase().includes(query)));
+      $("context-count").textContent = items.length + "건";
+      results.append(el("p", "recap-intro", "내가 쓴 날짜·장소·수량 등 최근 조건을 최대 12개 모았어요. 항목을 누르면 원문으로 이동합니다."));
+      if (!items.length) results.append(el("p", "empty", query ? "일치하는 조건이 없어요." : "아직 정리할 조건이 없어요."));
+      for (const item of items) results.append(conditionCard(item));
+      results.scrollTop = scroll;
+      return;
+    }
     const hits = [];
     transcript.forEach((m, index) => {
-      if (onlyPins && !config.pins.includes(index)) return;
+      if (filter === pinned && !config.pins.includes(index)) return;
       const at = query ? m.content.toLowerCase().indexOf(query) : 0;
       if (at >= 0) hits.push({index, at, ...m});
     });
-    all.setAttribute("aria-pressed", String(!onlyPins));
-    pinned.setAttribute("aria-pressed", String(onlyPins));
     $("context-count").textContent = hits.length + "건";
-    results.replaceChildren();
     if (!hits.length) {
       results.append(el("p", "empty", query ? "일치하는 메시지가 없어요." : "고정한 질문이 없어요."));
     }
@@ -144,7 +180,7 @@ const chatContext = (() => {
     if (busy() || !state.current || dialog.open) return;
     const id = state.current, controller = loading = new AbortController();
     field.value = "";
-    onlyPins = false;
+    filter = all;
     auto.disabled = true;
     transcript = null;
     results.replaceChildren();
@@ -153,13 +189,14 @@ const chatContext = (() => {
     dialog.showModal();
     field.focus();
     try {
-      const chat = await request("chats/" + id, "GET", null, controller.signal);
+      const chat = await request("chats/" + id + "/recap", "GET", null, controller.signal);
       if (controller !== loading || !dialog.open) return;
       if (state.current !== id || (chat.project_id ?? null) !== state.projectId ||
           messages.childElementCount !== chat.messages.length || (chat.context?.revision || 0) !== config.revision) {
         throw new Error("다른 탭에서 대화가 바뀌었어요. 대화를 다시 열어 주세요.");
       }
       transcript = chat.messages;
+      conditions = chat.recap;
       auto.disabled = false;
       render();
     } catch (error) {
@@ -172,7 +209,7 @@ const chatContext = (() => {
   dialog.onclose = () => {
     if (dialog.open) return;
     loading?.abort();
-    transcript = null;
+    transcript = conditions = null;
     results.replaceChildren();
     field.value = "";
   };
@@ -188,9 +225,10 @@ const chatContext = (() => {
     }
   };
   auto.onchange = () => save({automatic:auto.checked});
-  all.onclick = () => { onlyPins = false; render(); };
-  pinned.onclick = () => { onlyPins = true; render(); };
+  for (const tab of [all, pinned, summary]) {
+    tab.onclick = () => { filter = tab; render(); };
+  }
   opener.onclick = open;
   reset();
-  return {open, reset, decorate, references, revision:() => config.revision};
+  return {open, reset, decorate, references, disputes, revision:() => config.revision};
 })();

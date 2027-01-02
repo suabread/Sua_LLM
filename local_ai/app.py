@@ -25,9 +25,12 @@ from .evidence import DocumentQuery, evidence_router
 from .extract import router as extract_router
 from .media import media_router
 from .memory import candidate, select_memories
+from .multistep import solve
 from .notes import notes_router
 from .projects import Identifier, projects_router
 from .providers import Providers, Remote, previous_turns
+from .recap import recap, relevant_recap
+from .review import draft_for_review, inspect_answer
 from .revision import revision_router
 from .store import ProjectConflict, Store
 from .streaming import GenerationResponse, until_disconnect
@@ -45,7 +48,7 @@ class Input(BaseModel):
 
 class Question(DocumentQuery):
     use_docs: bool = True
-    mode: Literal["fast", "deep", "auto"] = "fast"
+    mode: Literal["fast", "deep", "auto", "review"] = "fast"
     remote: Remote | None = None
     context_revision: int | None = Field(default=None, ge=0, strict=True)
     history_count: int | None = Field(default=None, ge=0, strict=True)
@@ -124,6 +127,17 @@ async def calculated_reply(answer):
     yield answer
 
 
+def _check_piece(size, text):
+    size += len(text)
+    if size > 64_000 or "\x00" in text or re.search(r"[\ud800-\udfff]", text):
+        raise ModelError("답변의 길이나 형식을 확인할 수 없습니다. 다시 시도해 주세요.")
+    return size
+
+
+def _partial(parts, marker):
+    return "".join(parts)[:64_000 - len(marker)] + marker
+
+
 def create_app(store=None, engine=None, *, provider_keys=None):
     store = store or load_store(ROOT / "data" / "sua.sqlite3")
     engine = engine or Engine(RUNTIME)
@@ -141,7 +155,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.9.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.10.0")
     providers = Providers(provider_keys)
     app.include_router(providers.router(engine))
     app.include_router(comparison_router(store, engine, providers, generating))
@@ -257,6 +271,12 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         tag = history[-1].get("model_tag") if history else None
         return dict(model_tag=tag, history_length=len(history), turns=previous_turns(history, tag))
 
+    @app.get("/api/chats/{chat_id}/recap")
+    def chat_recap(chat_id: Identifier):
+        chat = store.chat(chat_id)
+        return dict(messages=chat["messages"], project_id=chat.get("project_id"),
+                    context=chat.get("context"), recap=recap(chat["messages"]))
+
     app.get("/api/settings")(store.settings)
     app.get("/api/chats/{chat_id}")(store.chat)
     app.get("/api/memories")(store.memories)
@@ -306,7 +326,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         calculation = None
         if remote:
             if item.mode != "fast":
-                raise HTTPException(422, "자동 선택과 심층 사고는 로컬 모델에서 선택해 주세요.")
+                raise HTTPException(422, "외부 모델과 로컬 답변 모드를 함께 사용할 수 없어요.")
             key = providers.authorize(remote)
             outgoing = remote.messages(item.message, history)
             tag = remote.tag
@@ -320,18 +340,20 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             mode = item.mode
             if mode == "auto":
                 if not project and not item.document_ids:
-                    calculation = calculate(item.message, history)
+                    calculation = calculate(item.message, history) or solve(item.message)
                 mode = "calc" if calculation else automatic_mode(item.message, history)
-            if mode == "deep":
+            if mode in ("deep", "review"):
                 if not getattr(engine, "deep_ready", False):
                     raise HTTPException(422, "현재 로컬 모델은 심층 사고를 지원하지 않아요.")
-                selected = engine.for_mode(mode)
+                selected = engine.for_mode("deep")
             tag = "local:" + mode
             settings = store.settings()
             if project:
                 settings.update(instructions=project["instructions"], use_memories=False, memory_mode="off")
             if item.document_ids:
                 settings.update(use_memories=False, memory_mode="off")
+
+        conditions = []
 
         async def local_input():
             matches = []
@@ -341,9 +363,13 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                 except KeyError:
                     raise ModelError("선택한 문서가 삭제되었어요. 문서를 다시 선택하세요.") from None
             await selected.ensure()
+            if history and context.get("automatic", True):
+                items = await asyncio.to_thread(recap, history)
+                conditions.extend(relevant_recap(item.message, items))
             memories = select_memories(item.message, store.memories()) if settings["use_memories"] else []
             return await prepare_context(selected, item.message, history, memories, matches, settings,
-                                         focused=bool(item.document_ids), deep=mode == "deep", context=context)
+                                         focused=bool(item.document_ids), deep=mode in ("deep", "review"),
+                                         context=context, conditions=conditions, automatic=item.mode == "auto")
 
         async def reply():
             chat_id, sources, output, recalled, earlier = None, [], [], [], []
@@ -354,18 +380,31 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                     stream = calculated_reply(calculation)
                 else:
                     messages, sources, recalled, earlier = await local_input()
-                    stream = selected.stream(messages)
+                    if item.mode == "review":
+                        yield event("phase", phase="draft")
+                        reference = None
+                        if not project and not sources and not item.document_ids:
+                            reference = calculate(item.message, []) or solve(item.message)
+                        messages = await draft_for_review(selected, engine, messages, len(sources),
+                                                          reference=reference)
+                        yield event("phase", phase="review")
+                        stream = engine.stream(messages)
+                    else:
+                        stream = selected.stream(messages)
                 async with aclosing(stream):
                     # Authentication errors must leave the prompt editable and
                     # avoid creating an empty transcript or a spurious turn.
-                    first = ""
-                    if remote:
+                    first, size = "", 0
+                    if remote or item.mode == "review":
+                        prefix = []
                         async for chunk in stream:
-                            first += chunk
-                            if first.strip():
+                            size = _check_piece(size, chunk)
+                            prefix.append(chunk)
+                            if chunk.strip():
+                                first = "".join(prefix)
                                 break
                         if not first.strip():
-                            raise ModelError("외부 모델에서 답변을 받지 못했어요.")
+                            raise ModelError("외부 모델에서 답변을 받지 못했어요." if remote else "검토 답변이 비어 있어요.")
                     chat_id = item.chat_id or store.create_chat(" ".join(item.message.split())[:40], item.project_id)["id"]
                     store.add_message(chat_id, "user", item.message)
                     yield event("start", chat_id=chat_id, sources=sources, model_tag=tag)
@@ -373,6 +412,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                         output.append(first)
                         yield event("token", text=first)
                     async for text in stream:
+                        size = _check_piece(size, text)
                         output.append(text)
                         yield event("token", text=text)
                 if not "".join(output).strip():
@@ -384,17 +424,21 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                     details["recalled"] = recalled
                 if earlier:
                     details["earlier"] = earlier
+                if conflicts := [c for c in conditions if c["status"] == "conflict"]:
+                    details["conflicts"] = conflicts
+                if item.mode == "review":
+                    details["review"] = inspect_answer("".join(output), len(sources))
                 yield event("done", **details)
             except Exception as error:
                 LOG.warning("응답 실패 (%s)", type(error).__name__)
                 detail = str(error) if isinstance(error, ModelError) else "로컬 모델 응답에 실패했습니다. 다시 시도해 주세요."
                 if chat_id:
-                    store.add_message(chat_id, "assistant", "".join(output) + " [응답 실패]", sources)
+                    store.add_message(chat_id, "assistant", _partial(output, " [응답 실패]"), sources)
                     chat_id = None
                 yield event("error", detail=detail)
             finally:
                 if chat_id:
-                    store.add_message(chat_id, "assistant", "".join(output) + " [응답 중지]", sources)
+                    store.add_message(chat_id, "assistant", _partial(output, " [응답 중지]"), sources)
 
         return GenerationResponse(reply(), generating, busy_detail)
 

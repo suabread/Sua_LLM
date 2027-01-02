@@ -197,12 +197,13 @@
     </label>
     <section class="context-settings">
       <label><input type="checkbox" id="context-auto">오래된 질문 자동 참조</label>
-      <p>최근 메시지 20개보다 앞선 내 질문에서 관련 내용을 최대 3개 더 찾습니다. 고정한 질문은 자동 참조를 꺼도 유지됩니다.</p>
+      <p>최근 메시지 20개보다 앞선 내 질문을 최대 3개 더 찾고 조건 변경을 확인해요. 꺼도 질문 고정은 유지돼요.</p>
       <p>로컬 대화에만 적용합니다. 문서 직접 선택과 로컬 계산기에서는 제외됩니다.</p>
     </section>
     <div class="context-filters">
       <button id="context-all" aria-pressed="true">전체</button>
       <button id="context-pinned" aria-pressed="false">고정</button>
+      <button id="context-summary" aria-pressed="false">조건 요약</button>
       <span id="context-count" role="status"></span>
     </div>
     <div class="error" id="context-error" role="alert" hidden></div>

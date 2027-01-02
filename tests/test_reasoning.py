@@ -45,6 +45,13 @@ class CalculationTest(unittest.TestCase):
         for q in ("일정 알려 줘", "영어로 '조건'은 뭐야?", "반례의 뜻은?", "약속을 2027-02-01에 잡았어."):
             self.assertEqual(automatic_mode(q, []), "fast")
 
+    def test_follow_code_state_or_multiple_logical_constraints(self):
+        for q in ("이 파이썬 코드의 출력은? print([3, 4][-1])", "실행 결과는? console.log(3 + '5')",
+                  "상자 세 개를 역순으로 놓으면 가운데에는 무엇이 있을까?", "이틀 뒤가 토요일이면 오늘은?"):
+            self.assertEqual(automatic_mode(q, []), "deep")
+        for q in ("파이썬은 무슨 언어야?", "사진을 출력하는 방법 알려 줘.", "회의 순서를 안내하는 글을 써 줘."):
+            self.assertEqual(automatic_mode(q, []), "fast")
+
 
 class LocalRoutingTest(unittest.TestCase):
     def setUp(self):

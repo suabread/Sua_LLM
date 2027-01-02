@@ -228,10 +228,12 @@ function makeReply(tag) {
       waiting.remove();
       answer.append(text);
     },
-    finish(text, sources = [], memory, pair, recalled, earlier) {
+    finish(text, sources = [], memory, pair, recalled, earlier, review, conflicts) {
       answer.classList.remove("pending");
       renderMarkdown(answer, text);
       if (sources?.length) evidence.references(reply, answer, sources);
+      if (review) showReview(reply, review);
+      if (conflicts?.length) chatContext.disputes(reply, conflicts);
       if (earlier?.length) chatContext.references(reply, earlier);
       if (recalled?.length) showRecalled(reply, recalled);
       if (text) {
@@ -254,6 +256,23 @@ function makeReply(tag) {
       if (memory) showMemoryCard(reply, memory);
     }
   };
+}
+
+function showReview(reply, report) {
+  const box = el("details", "review-notes");
+  const warn = report.corrections.length || report.invalid_sources.length;
+  box.open = Boolean(warn);
+  box.classList.toggle("review-warning", box.open);
+  box.append(el("summary", "", warn ? "확인이 필요한 항목이 있어요" : "답변 검토 내역"));
+  box.append(el("p", "", "같은 로컬 모델이 초안을 다시 읽고 답변했어요. 내용이 틀릴 수 있습니다."));
+  if (report.equations) {
+    box.append(el("p", "", "한 줄로 적힌 등식 " + report.equations + "개를 로컬 계산기로 다시 계산했어요."));
+  }
+  for (const corrected of report.corrections) box.append(el("code", "", corrected));
+  if (report.invalid_sources.length) {
+    box.append(el("p", "", "참고 자료에 없는 번호가 있어요. " + report.invalid_sources.join(", ")));
+  }
+  reply.append(box);
 }
 
 function userMessage(text) {
@@ -430,7 +449,7 @@ async function submit(event) {
   const data = {chat_id:state.current, project_id:state.projectId, message, ...selection,
     ...evidence.payload(selection.remote)};
   const originalTitle = $("chat-title").textContent;
-  let text = "", sources = [], started = false, complete = false, memory, recalled, earlier;
+  let text = "", sources = [], started = false, complete = false, memory, recalled, earlier, review, conflicts, phase;
   const before = $("messages").childElementCount;
   if (state.current && !data.remote && !data.document_ids) {
     data.history_count = before;
@@ -446,7 +465,7 @@ async function submit(event) {
   const clock = performance.now();
   const startupTimer = setInterval(() => {
     const elapsed = Math.floor((performance.now() - clock) / 1000);
-    let progress = models.progress(activeModel) + " · " + elapsed + "초";
+    let progress = (phase || models.progress(activeModel)) + " · " + elapsed + "초";
     if (!selection.remote && elapsed >= 30 && !$("runtime-panel").hidden) {
       progress += " · 오래 걸리면 중지한 뒤 로컬 AI에서 실행 장치를 확인하세요.";
     }
@@ -457,6 +476,10 @@ async function submit(event) {
     const response = await request("chat", "POST", data, controller.signal);
     for await (const event of events(response)) {
       if (event.type === "error") throw new Error(event.detail);
+      if (event.type === "phase") {
+        phase = event.phase === "draft" ? "1/2 · 초안을 작성하고 있어요" : "2/2 · 조건과 답변을 다시 확인하고 있어요";
+        reply.waiting(phase);
+      }
       if (event.type === "start") {
         started = true;
         activeModel = event.model_tag || activeModel;
@@ -479,6 +502,8 @@ async function submit(event) {
         memory = event.memory;
         recalled = event.recalled;
         earlier = event.earlier;
+        review = event.review;
+        conflicts = event.conflicts;
       }
     }
     if (!complete) throw new Error("응답 연결이 종료됐어요.");
@@ -501,7 +526,7 @@ async function submit(event) {
     const following = atBottom();
     if (started) {
       const pair = {chat_id:state.current, index:before + 1, question:message};
-      reply.finish(text, sources, memory, pair, recalled, earlier);
+      reply.finish(text, sources, memory, pair, recalled, earlier, review, conflicts);
     }
     setRequest(null);
     if (following) jump();

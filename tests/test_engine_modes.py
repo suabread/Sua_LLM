@@ -72,6 +72,15 @@ class EngineModeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(template[1]["chat_template_kwargs"], {"enable_thinking": mode is deep})
             self.assertEqual(chat[1]["chat_template_kwargs"], template[1]["chat_template_kwargs"])
             self.assertEqual(chat[1]["max_tokens"], mode.max_reply)
+            self.assertEqual(chat[1]["temperature"], 0.6 if mode is deep else 0.5)
+
+    async def test_image_descriptions_use_greedy_decoding(self):
+        vision = Engine(self.root, mmproj=self.root / "vision.gguf")
+        self.addAsyncCleanup(vision.close)
+        vision.client = self.client()
+        self.deltas = [{"content": "빨간색"}]
+        self.assertEqual([piece async for piece in vision.stream([])], ["빨간색"])
+        self.assertEqual(self.calls[-1][1]["temperature"], 0.0)
 
     async def test_unparsed_or_interrupted_thinking_is_not_a_final_answer(self):
         self.engine.client = self.client()

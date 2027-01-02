@@ -169,8 +169,12 @@ class Engine:
         return len(response.raise_for_status().json()["tokens"])
 
     async def stream(self, messages, *, thinking=False):
+        # Prefer reproducible descriptions for the separate vision model.
+        temperature = 0.6 if thinking else 0.5
+        if self.mmproj:
+            temperature = 0.0
         payload = {
-            "model": "sua", "messages": messages, "stream": True, "temperature": 0.6 if thinking else 0.5,
+            "model": "sua", "messages": messages, "stream": True, "temperature": temperature,
             "max_tokens": self.max_reply + (THINKING_BUDGET if thinking else 0),
             "chat_template_kwargs": {"enable_thinking": thinking},
         }

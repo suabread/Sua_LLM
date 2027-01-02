@@ -13,7 +13,7 @@ const models = (() => {
     if (!value) return "";
     const [provider, model] = value.split(":");
     if (provider === "local") return "수아 · " + ({deep:"심층 사고", auto:"자동 선택", fast:"빠른 답변",
-      calc:"로컬 계산기"}[model] || model);
+      calc:"로컬 계산기", review:"검토 답변"}[model] || model);
     return (labels[provider] || "외부 API") + " · " + model;
   };
   function draw() {
@@ -24,9 +24,9 @@ const models = (() => {
     button.title = remote ? modelId(selected) : catalog?.local || "로컬 모델";
     button.setAttribute("aria-label", "답변 모델 선택 · " + label(tag()));
     depth.hidden = remote || !catalog?.deep;
-    depth.replaceChildren(icon("spark"), mode === "auto" ? "자동 선택" : "심층 사고");
+    depth.replaceChildren(icon("spark"), ({auto:"자동 선택", review:"검토 답변"})[mode] || "심층 사고");
     depth.setAttribute("aria-pressed", String(mode !== "fast"));
-    depth.title = mode === "auto" ? "자동 선택을 끄고 빠른 답변 사용" : "복잡한 질문에 더 오래 생각해요";
+    depth.title = mode === "fast" ? "복잡한 질문에 더 오래 생각해요" : "빠른 답변으로 전환";
     $("back-local").hidden = !remote;
     $("use-docs").hidden = remote;
     $("attach").hidden = remote;
@@ -70,7 +70,7 @@ const models = (() => {
     const fast = option("빠른 답변", catalog.ready ? catalog.local + " · 일상 대화와 글쓰기" : "설치가 필요해요",
       "chip", !selected && mode === "fast", () => use(null, "fast"));
     fast.id = "local-fast";
-    const deep = option("심층 사고", catalog.deep ? "수학·코드·복잡한 문제를 더 오래 검토해요" : "기본 Qwen3 8B에서 사용할 수 있어요",
+    const deep = option("심층 사고", catalog.deep ? "수학·코드·복잡한 문제를 깊이 풀어요" : "기본 Qwen3 8B에서 사용할 수 있어요",
       "spark", !selected && mode === "deep", () => use(null, "deep"));
     deep.id = "local-deep";
     deep.disabled = !catalog.deep;
@@ -78,7 +78,11 @@ const models = (() => {
       !selected && mode === "auto", () => use(null, "auto"));
     auto.id = "local-auto";
     auto.disabled = !catalog.deep;
-    local.replaceChildren(fast, deep, auto);
+    const verify = option("검토 답변", "초안을 쓴 뒤 한 번 더 검토해요. 시간이 더 걸려요.",
+      "eye", !selected && mode === "review", () => use(null, "review"));
+    verify.id = "local-review";
+    verify.disabled = !catalog.deep;
+    local.replaceChildren(fast, deep, auto, verify);
     api.replaceChildren();
     for (const p of catalog.providers) {
       const row = el("div", "provider-row");
