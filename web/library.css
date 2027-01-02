@@ -1,0 +1,81 @@
+#library.is-documents {
+  width:min(918px,calc(100% - 32px)); max-height:calc(100dvh - 32px);
+  background:var(--raised); word-break:keep-all; overscroll-behavior:contain;
+}
+.is-documents .library-body {
+  display:grid; grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);
+  gap:26px; padding-top:20px; border-top:1px solid var(--line);
+}
+.is-documents #library-description {margin-bottom:18px}
+.is-documents .library-entries {border-left:1px solid var(--line); padding-left:26px}
+.library-body h3 {font-size:16px; font-weight:650; line-height:1.45; letter-spacing:-.02em}
+#choose-file {
+  width:100%; display:grid; justify-items:center; gap:4px; margin:12px 0;
+  padding:16px 10px; background:var(--paper); border:1px dashed color-mix(in srgb,var(--muted) 50%,var(--line));
+  border-radius:14px; color:var(--ink); line-height:1.5;
+}
+#choose-file:hover:enabled,.dragging #choose-file {
+  color:var(--accent); border-color:var(--accent); background:var(--tint);
+}
+#choose-file svg {color:var(--accent); margin-bottom:2px}
+#choose-file strong {font-size:14px; font-weight:610}
+#choose-file small,#library-count {color:var(--muted); font-weight:460; font-size:13px}
+#file-options #doc-name {margin:0 0 9px}
+#file-options p {margin:0; font-size:13px}
+#file-options #import-preview {margin:0 0 10px; color:var(--accent)}
+#import-progress,#replace-file {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  margin:10px 0; padding:12px; background:var(--paper); border-radius:10px;
+}
+#import-progress > div {flex:1; min-width:0}
+#import-progress progress {display:block; width:100%; height:8px; accent-color:var(--accent); margin-top:6px}
+#replace-file {flex-wrap:wrap; justify-content:end; gap:6px}
+#replace-file p {flex:1 1 160px}
+#replace-file button,#cancel-import {font-size:13px; padding:7px 12px}
+.is-documents #content {height:clamp(115px,19dvh,180px); line-height:1.6}
+.is-documents #content:read-only,.is-documents #doc-name:read-only {color:var(--muted); background:var(--paper)}
+.is-documents #items {max-height:min(47dvh,373px); overflow-y:auto; margin-top:8px; overscroll-behavior:contain}
+#library-search > div {display:flex; align-items:center; justify-content:space-between}
+#library-search label {display:block; position:relative; margin-top:12px}
+#library-search svg {
+  position:absolute; left:12px; top:50%; transform:translateY(-50%);
+  width:17px; height:17px; color:var(--muted); pointer-events:none;
+}
+#document-filter {padding:10px 12px 10px 36px; font-size:14px; background:var(--paper); border-color:var(--line)}
+#memory-label {display:block; margin-bottom:8px; font-size:16px; font-weight:650}
+#library-description {word-break:keep-all}
+#library:not(.is-documents)[open],#library:not(.is-documents) :is(.library-body,.library-entries) {
+  display:flex; flex-direction:column; min-height:0;
+}
+#library:not(.is-documents) {max-height:calc(100dvh - 32px)}
+#library:not(.is-documents) .library-entries {margin-top:18px; padding-top:16px; border-top:1px solid var(--line)}
+#library:not(.is-documents) #items {margin-top:8px; min-height:72px; max-height:38dvh; overflow-y:auto; overscroll-behavior:contain}
+#library:not(.is-documents) .item:first-child {border:0}
+#library:not(.is-documents) .item > span {min-width:0; font-size:14px; line-height:1.6}
+#library:not(.is-documents) .item .icon:focus-visible {outline-offset:-3px}
+.is-documents .item {padding:5px 0; gap:5px}
+.is-documents .item:first-child {border-top:none}
+.is-documents .item .icon {width:36px; height:36px}
+.is-documents .item .icon:focus-visible {outline-offset:-3px}
+.open-document {
+  justify-content:start; gap:10px; padding:8px; flex:1; min-width:0;
+  overflow-wrap:anywhere; text-align:left; font-size:14px; font-weight:590;
+}
+.open-document:focus-visible {outline-offset:-3px}
+.open-document > svg {color:var(--accent)}
+.open-document > span {min-width:0}
+.open-document small {margin-top:1px; font-size:12px; font-weight:460}
+@media (max-width:740px) {
+  #library.is-documents {width:min(500px,calc(100% - 20px)); max-height:calc(100dvh - 20px); padding:17px}
+  .is-documents #library-description {font-size:13px; margin-bottom:12px}
+  .is-documents .library-body {display:block; padding-top:14px}
+  .is-documents .library-entries {padding:15px 0 0; margin-top:16px; border:0; border-top:1px solid var(--line)}
+  #choose-file {padding:10px 6px; gap:3px; margin-block:10px}
+  #file-formats {text-wrap:balance}
+  #library :is(input,textarea) {font-size:16px}
+  #library:not(.is-documents) {padding:17px; max-height:calc(100dvh - 20px)}
+  .is-documents #content {height:108px}
+  .is-documents #items {max-height:none; overflow:visible}
+  #import-progress {padding:8px}
+  .is-documents #save {padding:9px 15px}
+}

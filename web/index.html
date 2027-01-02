@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>수아 · 로컬 AI</title>
+  <script src="/assets/theme.js"></script>
+  <link rel="icon" href="/assets/sua.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/markdown.css">
+  <link rel="stylesheet" href="/assets/notes.css">
+  <link rel="stylesheet" href="/assets/projects.css">
+  <link rel="stylesheet" href="/assets/models.css">
+  <link rel="stylesheet" href="/assets/compose.css">
+  <link rel="stylesheet" href="/assets/compare.css">
+  <link rel="stylesheet" href="/assets/device.css">
+  <link rel="stylesheet" href="/assets/tasks.css">
+  <link rel="stylesheet" href="/assets/library.css">
+  <link rel="stylesheet" href="/assets/evidence.css">
+  <link rel="stylesheet" href="/assets/history.css">
+  <script src="/assets/markdown.js" defer></script>
+  <script src="/assets/app.js" defer></script>
+  <script src="/assets/device.js" defer></script>
+  <script src="/assets/library.js" defer></script>
+  <script src="/assets/tools.js" defer></script>
+  <script src="/assets/conversations.js" defer></script>
+  <script src="/assets/history.js" defer></script>
+  <script src="/assets/notes.js" defer></script>
+  <script src="/assets/projects.js" defer></script>
+  <script src="/assets/models.js" defer></script>
+  <script src="/assets/compose.js" defer></script>
+  <script src="/assets/compare.js" defer></script>
+  <script src="/assets/evidence.js" defer></script>
+</head>
+<body>
+  <svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="sea" x1="0.18" y1="0" x2="0.65" y2="1">
+        <stop stop-color="#76cdff"/><stop offset=".45" stop-color="#447bff"/><stop offset="1" stop-color="#3436c9"/>
+      </linearGradient>
+      <linearGradient id="tide" x1="0" y1="0" x2="1" y2=".6">
+        <stop stop-color="#2726b5"/><stop offset=".44" stop-color="#4448ec"/><stop offset="1" stop-color="#9691ff"/>
+      </linearGradient>
+      <linearGradient id="ripple" x1="0" y1=".1" x2=".85" y2="1">
+        <stop stop-color="#a5e4ff"/><stop offset="1" stop-color="#3f68ff"/>
+      </linearGradient>
+      <symbol id="brand" viewBox="0 0 96 96">
+        <path fill="url(#sea)" d="M7 47C7 23 25 6 49 6c21 0 39 16 40 36C78 24 64 24 47 45 32 63 16 67 7 47Z"/>
+        <path fill="url(#ripple)" d="M7 47C7 23 25 6 49 6c13 0 24 5 31 15C52-1 27 54 7 47Z"/>
+        <path fill="url(#tide)" d="M89 43c3 24-15 45-41 45-8 0-15-2-21-5L9 88c-2 1-4-1-3-4l6-20c14 13 33 0 43-13 14-18 25-19 34-8Z"/>
+        <path fill="url(#sea)" d="M89 43c1 9-1 18-6 25C68 88 37 74 22 84L9 88c-2 1-4-1-3-4l6-20c19 27 65 13 77-21Z"/>
+      </symbol>
+      <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+      <symbol id="adjust" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+      <symbol id="task" viewBox="0 0 24 24"><path d="M10 6h11M10 12h11M10 18h11M2 6l1.5 1.5L6 4.5M2 12l1.5 1.5L6 10.5M2 18l1.5 1.5L6 16.5"/></symbol>
+      <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m5 20 9-9a2 2 0 0 1 3 0l4 4"/></symbol>
+      <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3"/></symbol>
+      <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+      <symbol id="bookmark" viewBox="0 0 24 24"><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5Zm4-12h6m-3-3v6"/></symbol>
+      <symbol id="new" viewBox="0 0 24 24"><path d="m13 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7M18 3a2.1 2.1 0 0 1 3 3l-9 9-4 1 1-4Z"/></symbol>
+      <symbol id="memory" viewBox="0 0 24 24"><path d="M8 4a3.5 3.5 0 0 1 7 0 4 4 0 0 1 5 5.5 4.4 4.4 0 0 1-.4 7A4 4 0 0 1 13 20l-1-2-1 2A4.4 4.4 0 0 1 4 16a4 4 0 0 1 0-7 4 4 0 0 1 4-5Z"/><path d="M12 18V9m0 4a4 4 0 0 0-4-4m4 7a5 5 0 0 1 4-5M8 4v1m7-1v1"/></symbol>
+      <symbol id="folder" viewBox="0 0 24 24"><path d="M21.5 9H3M2.5 6.5A2.5 2.5 0 0 1 5 4h4l2.5 2.5H19A2.5 2.5 0 0 1 21.5 9v8a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17Z"/></symbol>
+      <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="lock" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/></symbol>
+      <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+      <symbol id="clip" viewBox="0 0 24 24"><path d="M20.5 11.5 12 20A6 6 0 0 1 3.5 11.5l9-9A4 4 0 0 1 18.2 8l-9 9a2 2 0 1 1-2.8-2.8l8.2-8.1"/></symbol>
+      <symbol id="document" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9ZM14 3v6h6M8 12h5m-5 4h8"/></symbol>
+      <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
+      <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+      <symbol id="bulb" viewBox="0 0 24 24"><path d="M8.5 17c0-2.8-3.5-4.1-3.5-8a7 7 0 0 1 14 0c0 3.9-3.5 5.2-3.5 8ZM10 21h4"/></symbol>
+      <symbol id="pen" viewBox="0 0 24 24"><path d="m15.7 4.1 1.4-1.4a3 3 0 0 1 4.2 4.2L8.5 19.7 3 21l1.3-5.5ZM14 6l4 4"/></symbol>
+      <symbol id="code" viewBox="0 0 24 24"><path d="m6.5 7-5 5 5 5m11-10 5 5-5 5M14 4l-4 16"/></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+      <symbol id="delete" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/></symbol>
+      <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
+      <symbol id="chat" viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.7-3.6 8-8.5 8a10 10 0 0 1-4-.8L3 20l1.4-4.7a8 8 0 0 1-.9-3.8c0-4.5 3.6-8 8.5-8s8.5 3.5 8.5 8Z"/></symbol>
+      <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="dots" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g></symbol>
+      <symbol id="pin" viewBox="0 0 24 24"><path d="m14 3 7 7-2 2-1-1-5 5-1 4-8-8 4-1 5-5-1-1 2-2ZM8 16l-5 5"/></symbol>
+      <symbol id="archive" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="1.5"/><path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9m-10 5h4"/></symbol>
+      <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+      <symbol id="retry" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 15-5l3 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-3-3m0 5v-5h5"/></symbol>
+      <symbol id="fork" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 7-12 2-12 8"/></symbol>
+      <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+      <symbol id="moon" viewBox="0 0 24 24"><path d="M20.6 14a9 9 0 1 1-11-11 8.4 8.4 0 0 0 11 11Z"/></symbol>
+      <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M8 21h8m-4-3v3"/></symbol>
+      <symbol id="keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+      <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5"/></symbol>
+      <symbol id="notepad" viewBox="0 0 24 24"><path d="M4 8H2m2 4H2m2 4H2m6-8h7m-7 4h5M3 18V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v6m-10 10H5a2 2 0 0 1-2-2v-1m11 0 6-6 2 2-6 6-3 1z"/></symbol>
+      <symbol id="clock" viewBox="0 0 24 24"><path d="M3 5v5h5M3.6 9A9 9 0 1 1 4 16m8-9v5l3 2"/></symbol>
+      <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12C7 2 17 2 22 12 17 22 7 22 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></symbol>
+      <symbol id="spark" viewBox="0 0 24 24"><path d="M10 4c.8 6 2 7.2 8 8-6 .8-7.2 2-8 8-.8-6-2-7.2-8-8 6-.8 7.2-2 8-8ZM19 2v6m-3-3h6m-2 11v4m-2-2h4"/></symbol>
+      <symbol id="project" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18M7 14h4"/></symbol>
+      <symbol id="move" viewBox="0 0 24 24"><path d="M21 10V8a2 2 0 0 0-2-2h-7l-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m2-5h10m-4-4 4 4-4 4"/></symbol>
+      <symbol id="cloud" viewBox="0 0 24 24"><path d="M6 19a5 5 0 0 1-1-9.9 7 7 0 0 1 13.6 1.1A4.4 4.4 0 0 1 18 19Z"/></symbol>
+      <symbol id="compare" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16M6 9h3m-3 4h2m7-4h3m-3 4h3m-3 3h2"/></symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 6"/></symbol>
+    </defs>
+  </svg>
+  <aside id="sidebar" aria-label="대화 탐색">
+    <div class="brand-row">
+      <svg class="mark" aria-hidden="true"><use href="#brand"/></svg>수아
+      <button class="icon" id="collapse" aria-label="사이드바 닫기" title="사이드바 닫기"><svg><use href="#panel"/></svg></button>
+    </div>
+    <button id="new-chat" class="primary" title="새 대화 (Ctrl + K)"><svg><use href="#new"/></svg>새 대화<kbd>Ctrl K</kbd></button>
+    <nav aria-label="개인 자료">
+      <button id="open-projects" aria-haspopup="dialog"><svg><use href="#project"/></svg>프로젝트<span id="project-count"></span></button>
+      <button id="open-notes" aria-haspopup="dialog"><svg><use href="#notepad"/></svg>작업 노트</button>
+      <button id="open-memories"><svg><use href="#memory"/></svg>내 기억<span id="memory-count"></span></button>
+      <button id="open-documents"><svg><use href="#folder"/></svg>문서 보관함<span id="document-count"></span></button>
+      <button id="open-settings" aria-haspopup="dialog"><svg><use href="#adjust"/></svg>수아 설정</button>
+    </nav>
+    <div id="project-scope" hidden>
+      <button id="edit-current-project" title="프로젝트 설정" aria-label="프로젝트 설정"><svg><use href="#project"/></svg><span></span><svg><use href="#adjust"/></svg></button>
+      <button id="leave-project" class="icon small" title="일반 대화로 돌아가기" aria-label="일반 대화로 돌아가기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="history-heading">
+      <h2 id="history-title">최근 대화</h2>
+      <button id="toggle-search" class="icon small" aria-label="대화 검색" title="대화 검색 (Ctrl + Shift + F)" aria-expanded="false" aria-controls="search-box"><svg><use href="#search"/></svg></button>
+      <button id="toggle-archive" class="icon small" aria-label="보관된 대화" title="보관된 대화" aria-pressed="false"><svg><use href="#archive"/></svg></button>
+    </div>
+    <input type="search" id="search-box" placeholder="제목이나 본문 검색" aria-label="대화 제목과 본문 검색" autocomplete="off" maxlength="120" hidden>
+    <div id="history"></div>
+    <button id="model-info" title="모델 정보와 실행 장치" aria-haspopup="dialog" aria-controls="info">
+      <span class="model-icon"><svg><use href="#chip"/></svg></span>
+      <span class="model-label"><strong id="model-name">로컬 모델</strong><span id="model-state">연결 확인 중</span></span>
+      <svg class="chev"><use href="#chevron"/></svg>
+    </button>
+  </aside>
+  <div id="backdrop" hidden></div>
+  <main id="workspace" class="welcome">
+    <header>
+      <button id="expand" class="icon" title="사이드바 열기" aria-label="사이드바 열기"><svg><use href="#panel"/></svg></button>
+      <button id="project-indicator" aria-label="프로젝트 전환" aria-haspopup="dialog" hidden><svg><use href="#project"/></svg><span></span></button>
+      <h1 id="chat-title">새 대화</h1>
+      <button id="current-options" class="icon small" title="대화 관리" aria-label="현재 대화 관리" aria-controls="chat-options" aria-expanded="false" hidden><svg><use href="#dots"/></svg></button>
+      <button id="open-context" class="icon small" title="이 대화에서 찾기" aria-label="이 대화에서 찾기" aria-haspopup="dialog"><svg><use href="#search"/></svg><span hidden></span></button>
+      <button id="quick-new" class="icon" title="새 대화" aria-label="새 대화"><svg><use href="#new"/></svg></button>
+      <button class="private" id="connection" title="로컬 모델 정보"><svg><use href="#lock"/></svg>로컬 AI</button>
+      <button id="shortcuts" class="icon" title="키보드 단축키 (Ctrl + /)" aria-label="키보드 단축키"><svg><use href="#keyboard"/></svg></button>
+      <button id="theme" class="icon" title="화면 테마" aria-label="화면 테마" popovertarget="theme-options"><svg><use href="#sun"/></svg></button>
+    </header>
+    <div id="thread" tabindex="0" aria-label="대화 내용" hidden><div id="messages" class="column"></div></div>
+    <div class="column" id="entry">
+      <button id="jump" class="icon" aria-label="최신 메시지로 이동" hidden><svg><use href="#down"/></svg></button>
+      <div id="greeting">
+        <svg class="mark" aria-hidden="true"><use href="#brand"/></svg>
+        <h2>무엇을 도와드릴까요?</h2>
+        <p id="project-summary" hidden></p>
+      </div>
+      <div id="notice" role="alert" hidden></div>
+      <form id="composer">
+        <div id="model-bar">
+          <button type="button" id="choose-model" aria-label="답변 모델 선택" aria-haspopup="dialog">
+            <svg><use href="#chip"/></svg><span>수아</span><svg><use href="#chevron"/></svg>
+          </button>
+          <button type="button" id="quick-depth" aria-pressed="false" hidden><svg><use href="#spark"/></svg>심층 사고</button>
+          <button type="button" id="back-local" hidden><svg><use href="#lock"/></svg>로컬로 전환</button>
+          <button type="button" id="compare-open" aria-label="답변 비교" title="답변 비교" aria-haspopup="dialog"><svg><use href="#compare"/></svg><span>답변 비교</span></button>
+        </div>
+        <button type="button" id="focus-docs" aria-haspopup="dialog" hidden>
+          <svg><use href="#document"/></svg><strong></strong><span>이전 문답·기억 제외</span><svg><use href="#chevron"/></svg>
+        </button>
+        <div id="voice-status" role="status" hidden></div>
+        <textarea rows="1" id="prompt" aria-label="메시지" placeholder="수아에게 무엇이든 물어보세요" maxlength="4000"></textarea>
+        <div class="toolbar">
+          <button type="button" id="attach" class="icon" title="문서 추가" aria-label="문서 추가"><svg><use href="#clip"/></svg></button>
+          <button type="button" id="open-vision" class="icon" aria-label="이미지 질문" title="이미지 질문" disabled><svg><use href="#photo"/></svg></button>
+          <button type="button" id="use-docs" aria-pressed="true" aria-label="문서 참조" aria-haspopup="dialog" title="답변에 보관함 문서 활용"><svg><use href="#document"/></svg><span>문서 참조</span></button>
+          <button type="button" id="open-agent" aria-label="작업" aria-haspopup="dialog" title="작업 요청"><svg><use href="#task"/></svg>작업</button>
+          <span id="counter" hidden></span>
+          <button type="button" id="microphone" class="icon" aria-label="음성 입력" title="음성 입력" disabled><svg><use href="#mic"/></svg></button>
+          <button id="send" class="icon" type="submit" title="보내기" aria-label="보내기" disabled><svg><use href="#up"/></svg></button>
+        </div>
+      </form>
+      <div id="starters">
+        <button data-text="다음 글을 자연스럽고 간결하게 다듬어 줘."><svg><use href="#pen"/></svg>글 다듬기</button>
+        <button data-text="다음 주제로 새로운 아이디어를 5개 제안해 줘."><svg><use href="#bulb"/></svg>아이디어 찾기</button>
+        <button data-text="다음 코드를 읽고 동작 방식과 개선점을 알려 줘."><svg><use href="#code"/></svg>코드 분석</button>
+        <button data-text="아래 목표를 실천할 수 있도록 단계별 계획과 준비물을 정리해 줘."><svg><use href="#calendar"/></svg>계획 세우기</button>
+      </div>
+    </div>
+    <footer>수아는 실수할 수 있어요. 중요한 정보는 다시 확인해 주세요.</footer>
+  </main>
+  <dialog id="chat-context" aria-labelledby="context-title">
+    <div class="dialog-head">
+      <h2 id="context-title">이 대화에서 찾기</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <label class="context-search">
+      <svg aria-hidden="true"><use href="#search"/></svg>
+      <input id="context-filter" type="search" aria-label="이 대화의 질문과 답변 검색" placeholder="질문과 답변 검색" maxlength="120" autocomplete="off">
+    </label>
+    <section class="context-settings">
+      <label><input type="checkbox" id="context-auto">오래된 질문 자동 참조</label>
+      <p>최근 메시지 20개보다 앞선 내 질문을 최대 3개 더 찾고 조건 변경을 확인해요. 꺼도 질문 고정은 유지돼요.</p>
+      <p>로컬 대화에만 적용합니다. 문서 직접 선택과 로컬 계산기에서는 제외됩니다.</p>
+    </section>
+    <div class="context-filters">
+      <button id="context-all" aria-pressed="true">전체</button>
+      <button id="context-pinned" aria-pressed="false">고정</button>
+      <button id="context-summary" aria-pressed="false">조건 요약</button>
+      <span id="context-count" role="status"></span>
+    </div>
+    <div class="error" id="context-error" role="alert" hidden></div>
+    <div id="context-results"></div>
+    <p class="context-hint">항목을 누르면 원문으로 이동합니다. 1,000자 이내의 로컬 질문을 3개까지 고정할 수 있어요.</p>
+  </dialog>
+  <dialog id="evidence" aria-labelledby="evidence-title">
+    <div class="dialog-head">
+      <h2 id="evidence-title">문서 참조</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="scope-options" role="group" aria-label="문서 검색 범위">
+      <button id="scope-auto" data-scope="auto">자동 검색</button>
+      <button id="scope-pick" data-scope="pick">직접 선택</button>
+      <button id="scope-off" data-scope="off">끄기</button>
+    </div>
+    <p id="scope-description"></p>
+    <section id="scope-selection" hidden>
+      <div class="scope-row"><input type="search" id="scope-search" placeholder="문서 이름으로 찾기" aria-label="문서 이름으로 찾기">
+        <button id="scope-clear">선택 해제</button></div>
+      <div id="scope-docs"></div>
+    </section>
+    <section id="scope-preview">
+      <div class="scope-row"><input id="preview-query" maxlength="4000" aria-label="문서 검색어" placeholder="질문으로 근거 미리 찾기">
+        <button id="preview-run" class="secondary"><svg><use href="#search"/></svg>찾기</button></div>
+      <div id="preview-status" role="status"></div>
+      <div id="preview-passages"></div>
+    </section>
+    <div id="scope-error" class="error" role="alert" hidden></div>
+    <div class="form-actions">
+      <span id="scope-summary"></span>
+      <button class="primary" id="scope-apply">적용</button>
+    </div>
+  </dialog>
+  <dialog id="doc-reader" aria-labelledby="reader-name">
+    <div class="dialog-head">
+      <h2 id="reader-name">문서 보기</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="scope-row" id="reader-bar">
+      <input type="search" id="reader-find" placeholder="문서 안에서 찾기" aria-label="문서 안에서 찾기">
+      <span id="reader-count" role="status"></span>
+      <button id="reader-prev" class="icon small" aria-label="이전 결과"><svg><use href="#up"/></svg></button>
+      <button id="reader-next" class="icon small" aria-label="다음 결과"><svg><use href="#down"/></svg></button>
+    </div>
+    <div id="reader-meta" role="status"></div>
+    <div id="reader-text" tabindex="0"></div>
+  </dialog>
+  <dialog id="compare-dialog" aria-labelledby="compare-title">
+    <div class="dialog-head"><h2 id="compare-title">답변 비교</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p class="compare-intro">같은 질문에 두 모델이 차례로 답합니다. 이전 대화, 문서, 기억과 맞춤 지침은 사용하지 않아요.</p>
+    <form id="compare-form">
+      <textarea id="compare-question" aria-label="비교할 질문" rows="4" maxlength="4000" placeholder="두 답변을 비교할 질문을 적어 주세요" required></textarea>
+      <div class="compare-targets">
+        <label><span>답변 A</span><select class="compare-select" id="compare-a"></select></label>
+        <label><span>답변 B</span><select class="compare-select" id="compare-b"></select></label>
+      </div>
+      <p id="compare-warning" hidden></p>
+      <div class="compare-actions">
+        <small id="compare-hint"></small>
+        <button type="submit" class="primary" id="compare-start">비교 시작</button>
+        <button type="button" class="secondary" id="compare-stop" hidden>중지</button>
+      </div>
+    </form>
+    <div class="error" role="alert" id="compare-error" hidden></div>
+    <div id="compare-results" hidden></div>
+  </dialog>
+  <template id="compare-card">
+    <section class="compare-card" data-state="waiting">
+      <div class="compare-head"><strong class="compare-title"></strong><span class="compare-status" role="status"></span></div>
+      <div class="answer compare-output" tabindex="0"></div>
+      <div class="compare-foot">
+        <button type="button" class="icon copy-result" aria-label="답변 복사" title="답변 복사" disabled><svg><use href="#copy"/></svg></button>
+        <button type="button" class="secondary compare-retry" hidden>다시 시도</button>
+        <button type="button" class="primary compare-keep" disabled>새 대화로 이어가기</button>
+      </div>
+    </section>
+  </template>
+  <dialog id="compare-confirm" aria-labelledby="compare-consent-title">
+    <div class="dialog-head"><h2 id="compare-consent-title">외부 전송 확인</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p id="compare-recipients"></p>
+    <div id="compare-preview"></div>
+    <p>위 질문만 선택한 외부 모델에 한 번씩 전송합니다. 각 제공사의 정책과 요금이 적용되며 중지해도 이미 보낸 요청에 비용이 발생할 수 있어요.</p>
+    <form method="dialog" class="form-actions"><button value="cancel" class="secondary" autofocus>취소</button><button value="send" id="approve-comparison" class="primary">확인 후 전송</button></form>
+  </dialog>
+  <dialog id="model-picker" aria-labelledby="models-title">
+    <div class="dialog-head"><h2 id="models-title">답변 모델</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <h3 class="model-section">이 컴퓨터에서 실행</h3>
+    <div id="local-models"></div>
+    <h3 class="model-section">외부 API</h3>
+    <div id="api-models"></div>
+    <p class="model-note">외부 모델은 메시지를 보낼 때마다 전송 내용을 확인합니다. API 사용료와 제공사 정책이 적용됩니다. 작업 실행과 노트 편집에는 로컬 모델을 사용해요.</p>
+    <div id="models-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="model-settings" aria-labelledby="provider-title">
+    <div class="dialog-head"><h2 id="provider-title">API 연결</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <form id="provider-form" autocomplete="off">
+      <label for="provider-model">모델 ID</label>
+      <input id="provider-model" required maxlength="96" autocapitalize="off" spellcheck="false">
+      <button type="button" id="default-model">기본 모델로 복원</button>
+      <label for="provider-key">API 키</label>
+      <input id="provider-key" type="password" autocomplete="new-password" maxlength="1024" spellcheck="false">
+      <p id="key-info"></p>
+      <p class="model-note">입력한 키는 로컬 서버 메모리에 임시로 두며 1시간 동안 사용하지 않으면 만료돼요. 새로고침하면 탭의 연결이 사라집니다. 키의 유효성은 첫 요청에서 확인합니다.</p>
+      <div id="provider-error" class="error" role="alert" hidden></div>
+      <div class="form-actions">
+        <button type="button" id="forget-key" hidden>키 해제</button>
+        <button type="button" class="secondary dismiss">취소</button>
+        <button type="submit" id="apply-provider" class="primary">이 모델 사용</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="cloud-review" aria-labelledby="review-title">
+    <div class="dialog-head"><h2 id="review-title">외부 전송 확인</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p id="cloud-target"></p>
+    <div id="outgoing-question"></div>
+    <label id="continue-label" hidden><input type="checkbox" id="continue-remote">같은 모델의 직전 문답도 전송하기</label>
+    <p id="continue-hint" hidden>최근 연속된 문답 중 최대 6쌍, 총 24,000자까지 포함합니다.</p>
+    <details id="outgoing-history" hidden><summary></summary><div></div></details>
+    <div class="error" id="history-error" role="alert" hidden></div>
+    <p class="model-note">입력한 내용에 개인 정보가 있는지 확인하세요. 개인 기억, 문서 검색 결과, 맞춤 지침과 로컬 대화 기록은 자동으로 첨부하지 않습니다. 제공사 정책과 API 요금이 적용돼요.</p>
+    <form method="dialog" class="form-actions"><button class="secondary" value="cancel" autofocus>취소</button><button class="primary" value="send" id="confirm-cloud">전송</button></form>
+  </dialog>
+  <dialog id="project-picker" aria-labelledby="project-picker-title">
+    <div class="dialog-head"><h2 id="project-picker-title">프로젝트</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>관련 대화를 한곳에 모으고, 프로젝트마다 답변 지침과 참고 문서를 정하세요.</p>
+    <div class="projects-top">
+      <button id="all-chats" class="secondary"><svg><use href="#chat"/></svg>일반 대화</button>
+      <button id="new-project" class="primary"><svg><use href="#plus"/></svg>새 프로젝트</button>
+    </div>
+    <div id="project-list"></div>
+    <div id="picker-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="project-editor" aria-labelledby="project-form-title">
+    <div class="dialog-head"><h2 id="project-form-title">새 프로젝트</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <form id="project-form">
+      <label class="project-label" for="project-name">프로젝트 이름</label>
+      <input id="project-name" maxlength="60" autocomplete="off" required placeholder="예시) 독서 모임">
+      <label class="project-label" for="project-instructions">답변 지침</label>
+      <textarea id="project-instructions" maxlength="1200" rows="3" placeholder="예시) 회의 결과를 결정 사항과 다음 할 일로 나눠 줘."></textarea>
+      <p>개인 기억과 개인 맞춤 지침은 사용하지 않아요. 말투와 답변 길이는 수아 설정을 따릅니다.</p>
+      <div class="project-label">참고 문서<span id="chosen-count"></span></div>
+      <p>문서 보관함에서 선택한 자료만 검색합니다. 선택하지 않으면 문서를 검색하지 않아요.</p>
+      <input type="search" id="project-doc-search" aria-label="참고 문서 검색" placeholder="문서 이름 검색" autocomplete="off">
+      <div id="project-documents"></div>
+      <div id="project-error" class="error" role="alert" hidden></div>
+      <div class="form-actions">
+        <button id="delete-project" type="button" hidden>프로젝트 삭제</button>
+        <button class="secondary dismiss" type="button">취소</button>
+        <button class="primary" id="save-project" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="move-project" aria-labelledby="move-heading">
+    <div class="dialog-head"><h2 id="move-heading">대화 이동</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>기존 메시지와 출처는 함께 이동합니다. 다음 질문부터 새 위치의 지침과 참고 문서를 사용해요.</p>
+    <div id="destinations"></div>
+    <div id="move-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="remove-project" aria-labelledby="remove-heading">
+    <h2 id="remove-heading">프로젝트를 삭제할까요?</h2>
+    <p id="remove-description"></p>
+    <form method="dialog" class="form-actions"><button class="secondary" value="cancel" autofocus>취소</button><button class="primary danger" value="delete">프로젝트 삭제</button></form>
+  </dialog>
+  <aside id="notebook" aria-label="작업 노트 편집기" hidden>
+    <div class="note-bar">
+      <button id="browse-notes" title="노트 목록" aria-haspopup="dialog"><svg><use href="#notepad"/></svg>작업 노트</button>
+      <span id="note-save-state" role="status"></span>
+      <button class="icon" id="note-history" aria-label="버전 기록" title="버전 기록"><svg><use href="#clock"/></svg></button>
+      <button class="primary" id="save-note" title="저장 (Ctrl + S)">저장</button>
+      <button class="icon" id="close-note" aria-label="노트 닫기" title="노트 닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="note-sheet">
+      <input id="note-title" aria-label="노트 제목" placeholder="제목 없는 노트" autocomplete="off" maxlength="120">
+      <div class="note-actions">
+        <select id="note-format" aria-label="노트 형식"><option value="markdown">Markdown</option><option value="code">코드</option></select>
+        <button id="preview-note" title="미리보기" aria-label="미리보기" aria-pressed="false"><svg><use href="#eye"/></svg><span>미리보기</span></button>
+        <span id="note-length"></span>
+        <button id="copy-note" class="icon small" title="본문 복사" aria-label="본문 복사"><svg><use href="#copy"/></svg></button>
+        <button id="download-note" class="icon small" title="편집본 다운로드" aria-label="편집본 다운로드"><svg><use href="#download"/></svg></button>
+      </div>
+      <textarea id="note-content" aria-label="노트 본문" placeholder="글을 쓰거나, 대화의 답변을 노트로 가져오세요."></textarea>
+      <div id="note-preview" class="answer" tabindex="0" aria-label="노트 미리보기" hidden></div>
+    </div>
+    <div id="note-error" class="error" role="alert" hidden></div>
+    <button id="note-save-copy" class="secondary" hidden>현재 편집본을 새 노트로 저장</button>
+    <form id="revision-form">
+      <div class="revision-row">
+        <label for="revision-instruction"><svg><use href="#spark"/></svg>수아에게 수정 요청</label>
+        <span id="revision-range" title="본문에서 일부를 선택하면 그 부분만 수정합니다. 한 번에 최대 4,000자까지 요청할 수 있어요."></span>
+      </div>
+      <div class="revision-input">
+        <input id="revision-instruction" aria-label="수정 요청" maxlength="400" placeholder="예시) 핵심만 간결하게 다듬어 줘" autocomplete="off" required>
+        <button id="request-revision" class="icon" title="수정 제안 받기" aria-label="수정 제안 받기" type="submit"><svg><use href="#up"/></svg></button>
+      </div>
+      <div class="revision-row" id="revision-pending" hidden>
+        <span role="status">수아가 수정안을 작성하고 있어요…</span>
+        <button id="cancel-revision" type="button">중지</button>
+      </div>
+    </form>
+  </aside>
+  <dialog id="notes-library" aria-labelledby="notes-heading">
+    <div class="dialog-head"><h2 id="notes-heading">작업 노트</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>노트는 이 PC에 대화와 따로 저장돼요. 본문에서 수정할 부분을 선택하고 수아에게 요청해 보세요.</p>
+    <div class="notes-find">
+      <input type="search" id="note-search" placeholder="제목이나 본문 검색" aria-label="노트 검색" maxlength="120" autocomplete="off">
+      <button id="new-note" class="primary"><svg><use href="#plus"/></svg>새 노트</button>
+    </div>
+    <div id="notes-list"></div>
+    <div id="notes-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="note-versions" aria-labelledby="versions-heading">
+    <div class="dialog-head"><h2 id="versions-heading">버전 기록</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>최근 20개 버전을 확인할 수 있어요. 불러온 내용을 저장하면 새 버전이 됩니다.</p>
+    <div id="versions-list"></div>
+    <pre id="version-text" tabindex="0"></pre>
+    <div id="versions-error" class="error" role="alert" hidden></div>
+    <div class="form-actions"><button class="secondary dismiss">취소</button><button id="restore-version" class="primary">편집창에 불러오기</button></div>
+  </dialog>
+  <dialog id="unsaved-note" aria-labelledby="unsaved-heading">
+    <h2 id="unsaved-heading">변경 사항을 저장할까요?</h2>
+    <p>저장하지 않으면 이번에 편집한 내용이 사라져요.</p>
+    <form method="dialog" class="form-actions">
+      <button id="discard-note" value="discard">저장 안 함</button>
+      <button id="keep-note" class="secondary" value="cancel" autofocus>계속 편집</button>
+      <button id="save-before-switch" class="primary" value="save">저장</button>
+    </form>
+  </dialog>
+  <dialog id="delete-note" aria-labelledby="delete-note-heading">
+    <h2 id="delete-note-heading">노트를 삭제할까요?</h2><p id="delete-note-text"></p>
+    <form method="dialog" class="form-actions"><button class="secondary" value="cancel" autofocus>취소</button><button class="primary danger" value="delete">모든 버전 삭제</button></form>
+  </dialog>
+  <dialog id="revision-review" aria-labelledby="revision-heading">
+    <div class="dialog-head"><h2 id="revision-heading">수정안 검토</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <div id="revision-comparison">
+      <section><h3>원문</h3><pre id="revision-original" tabindex="0"></pre></section>
+      <section><h3>수아의 제안</h3><pre id="revision-result" tabindex="0"></pre></section>
+    </div>
+    <div class="form-actions"><button id="discard-revision" class="secondary dismiss">취소</button><button id="apply-revision" class="primary">편집창에 적용</button></div>
+  </dialog>
+  <div id="theme-options" class="popup" popover aria-label="화면 테마" role="group">
+    <button data-theme-choice="auto"><svg><use href="#monitor"/></svg>시스템 설정</button>
+    <button data-theme-choice="light"><svg><use href="#sun"/></svg>라이트 모드</button>
+    <button data-theme-choice="dark"><svg><use href="#moon"/></svg>다크 모드</button>
+  </div>
+  <div id="chat-options" class="popup" popover aria-label="대화 관리" role="group">
+    <button id="pin-chat"><svg><use href="#pin"/></svg><span>상단 고정</span></button>
+    <button id="search-in-chat"><svg><use href="#search"/></svg>이 대화에서 찾기</button>
+    <button id="rename-chat"><svg><use href="#pen"/></svg>제목 변경</button>
+    <button id="move-chat"><svg><use href="#move"/></svg>대화 이동</button>
+    <button id="export-chat"><svg><use href="#download"/></svg>Markdown 저장</button>
+    <button id="archive-chat"><svg><use href="#archive"/></svg><span>대화 보관</span></button>
+    <hr>
+    <button id="delete-chat"><svg><use href="#delete"/></svg>대화 삭제</button>
+  </div>
+  <dialog id="rename" aria-labelledby="rename-heading">
+    <div class="dialog-head"><h2 id="rename-heading">대화 제목 변경</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <form id="rename-form">
+      <input id="rename-title" aria-label="새 대화 제목" maxlength="120" autocomplete="off" required>
+      <div id="rename-error" class="error" role="alert" hidden></div>
+      <div class="form-actions"><button type="button" class="secondary dismiss">취소</button><button id="save-title" class="primary">저장</button></div>
+    </form>
+  </dialog>
+  <dialog id="edit-question" aria-labelledby="question-heading">
+    <div class="dialog-head"><h2 id="question-heading">질문 수정</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <p>이전 대화는 그대로 두고, 이 질문부터 새 대화에서 이어가요.</p>
+    <form id="edit-question-form">
+      <textarea id="edited-question" aria-label="수정할 질문" maxlength="4000" rows="5" required></textarea>
+      <div id="question-error" class="error" role="alert" hidden></div>
+      <div class="form-actions"><button type="button" class="secondary dismiss">취소</button><button id="submit-edit" class="primary">새 대화로 보내기</button></div>
+    </form>
+  </dialog>
+  <dialog id="key-guide" aria-labelledby="keys-title">
+    <div class="dialog-head"><h2 id="keys-title">키보드 단축키</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <dl>
+      <dt>새 대화</dt><dd><kbd>Ctrl</kbd> <kbd>K</kbd></dd>
+      <dt>열린 노트 저장</dt><dd><kbd>Ctrl</kbd> <kbd>S</kbd></dd>
+      <dt>대화 검색</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd></dd>
+      <dt>메시지 전송</dt><dd><kbd>Enter</kbd></dd>
+      <dt>줄 바꿈</dt><dd><kbd>Shift</kbd> <kbd>Enter</kbd></dd>
+      <dt>응답 중지 · 창 닫기</dt><dd><kbd>Esc</kbd></dd>
+      <dt>단축키 보기</dt><dd><kbd>Ctrl</kbd> <kbd>/</kbd></dd>
+    </dl>
+  </dialog>
+  <dialog id="agent" aria-labelledby="agent-title">
+    <div class="dialog-head">
+      <h2 id="agent-title">작업 요청</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="task-workspace"></div>
+    <form id="task-request">
+      <div class="template-heading">
+        <label for="task-message">작업 내용</label>
+        <button type="button" id="open-templates" disabled><svg aria-hidden="true"><use href="#folder"/></svg>저장한 양식</button>
+      </div>
+      <textarea id="task-message" aria-label="작업 요청 내용" placeholder="수아에게 맡길 작업을 입력하세요" maxlength="1500" rows="3" required></textarea>
+      <div id="examples">
+        <button type="button" data-task="작업 폴더에 있는 파일을 보여줘">파일 목록</button>
+        <button type="button" data-task="/write 일정.md | 금요일 오후 2시 회의&#10;/read 일정.md&#10;/index 일정.md">일정 작성 후 등록</button>
+        <button type="button" data-task="파이썬을 웹에서 검색해 줘">웹 검색</button>
+        <button type="button" data-task="Blender로 구를 만들어 줘">Blender 구 만들기</button>
+        <button type="button" data-task="ComfyUI 상태 확인">ComfyUI 상태</button>
+      </div>
+      <details><summary>사용할 수 있는 도구</summary><dl id="tool-list"></dl></details>
+      <div class="form-actions"><span>최대 6단계 · 승인 후 실행</span><button id="plan-task" class="primary" type="submit">계획 확인</button></div>
+    </form>
+    <section id="task-templates" hidden>
+      <div class="template-heading">
+        <strong id="template-scope"></strong>
+        <span id="template-count" role="status"></span>
+      </div>
+      <p>양식을 열어 파일명과 본문을 수정한 뒤 새 계획을 확인하세요. 승인 전에는 실행되지 않아요.</p>
+      <div id="template-list"></div>
+      <p class="template-hint">파일 목록·작성·읽기·등록만 포함된 계획을 검토할 때 양식으로 저장할 수 있어요.</p>
+      <button id="close-templates" class="secondary">작업 요청으로 돌아가기</button>
+    </section>
+    <section id="task-review" hidden>
+      <div id="task-steps"></div>
+      <p id="task-notice"></p>
+      <details id="template-save" hidden>
+        <summary>작업 양식으로 저장</summary>
+        <form id="save-template">
+          <p id="template-warning"></p>
+          <div class="template-save-row">
+            <input id="template-name" aria-label="작업 양식 이름" maxlength="60" placeholder="양식 이름" autocomplete="off" required>
+            <button class="secondary" type="submit">양식 저장</button>
+          </div>
+        </form>
+      </details>
+      <div id="template-saved" role="status" hidden></div>
+      <div class="form-actions">
+        <button id="cancel-task" class="secondary">취소</button>
+        <button id="edit-task" class="secondary">단계 편집</button>
+        <button id="execute-task" class="primary">승인하고 실행</button>
+      </div>
+    </section>
+    <form id="task-revision" hidden>
+      <p id="edit-guidance"></p>
+      <fieldset id="task-editor" aria-label="작업 단계 편집"></fieldset>
+      <div class="form-actions">
+        <button id="discard-edit" type="button" class="secondary">뒤로</button>
+        <button id="review-edit" type="submit" class="primary">새 계획 확인</button>
+      </div>
+    </form>
+    <section id="task-output" hidden>
+      <p id="task-progress" role="status"></p>
+      <div id="task-results"></div>
+      <div class="form-actions">
+        <button id="resume-task" class="secondary" hidden>남은 단계 편집</button>
+        <button id="view-task" class="primary">대화에서 보기</button>
+      </div>
+    </section>
+    <div id="task-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="pair" aria-labelledby="pair-title">
+    <div class="dialog-head">
+      <h2 id="pair-title">학습 자료에 추가</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <p>아래 문답 한 쌍을 이 PC의 학습 자료로 따로 저장해요. 개인정보나 민감한 내용이 없는지 확인하세요.</p>
+    <dl id="pair-preview"></dl>
+    <div id="pair-error" class="error" role="alert" hidden></div>
+    <div class="form-actions"><button class="secondary dismiss" autofocus>취소</button><button id="confirm-pair" class="primary">학습 자료에 저장</button></div>
+  </dialog>
+  <dialog id="vision" aria-labelledby="vision-title">
+    <div class="dialog-head">
+      <h2 id="vision-title">이미지 질문</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <p>이 PC에서 이미지를 분석해요. PNG 또는 JPEG 파일을 선택하세요. 최대 8MB까지 가능해요.</p>
+    <form id="vision-form">
+      <input id="vision-file" type="file" aria-label="이미지 파일" accept="image/png,image/jpeg" required>
+      <textarea id="vision-question" rows="3" maxlength="500" placeholder="이 이미지에 대해 궁금한 점을 적어 주세요." aria-label="이미지에 대한 질문" required></textarea>
+      <button id="vision-submit" class="primary" type="submit">질문하기</button>
+    </form>
+    <div id="vision-error" class="error" role="alert" hidden></div>
+    <section id="vision-result" hidden>
+      <div id="vision-answer"></div>
+      <div class="form-actions"><button id="copy-vision" class="secondary">복사</button><button id="use-vision" class="primary">입력창에 넣기</button></div>
+    </section>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="dialog-head">
+      <h2 id="settings-title">수아 설정</h2>
+      <button type="button" class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <form id="settings-form">
+      <fieldset id="settings-fields" disabled>
+        <fieldset>
+          <legend>말투</legend>
+          <div class="choices">
+            <label><input type="radio" name="tone" value="warm" checked><span>다정한 존댓말</span></label>
+            <label><input type="radio" name="tone" value="clear"><span>단정한 존댓말</span></label>
+            <label><input type="radio" name="tone" value="casual"><span>편한 반말</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>답변 길이</legend>
+          <div class="choices">
+            <label><input type="radio" name="length" value="short"><span>짧게</span></label>
+            <label><input type="radio" name="length" value="normal" checked><span>보통</span></label>
+            <label><input type="radio" name="length" value="long"><span>자세하게</span></label>
+          </div>
+        </fieldset>
+        <div>
+          <label class="setting-label" for="instructions">맞춤 지침 <span id="instruction-count"></span></label>
+          <textarea id="instructions" maxlength="600" rows="3" placeholder="예를 들어, 결론을 먼저 말하고 실제 예시를 하나 들어 줘."></textarea>
+        </div>
+        <fieldset class="memory-settings">
+          <legend>대화에서 새 기억 저장</legend>
+          <div class="choices">
+            <label><input type="radio" name="memory_mode" value="ask" checked><span>확인 후 저장</span></label>
+            <label><input type="radio" name="memory_mode" value="auto"><span>자동 저장</span></label>
+            <label><input type="radio" name="memory_mode" value="off"><span>끄기</span></label>
+          </div>
+          <p id="memory-hint" aria-live="polite"></p>
+        </fieldset>
+        <label class="setting-label" for="use-memories">답변에 내 기억 활용<input id="use-memories" type="checkbox" role="switch" checked></label>
+      </fieldset>
+      <div id="settings-error" class="error" role="alert" hidden></div>
+      <div id="settings-status" role="status"></div>
+      <div class="form-actions">
+        <button class="secondary" id="reset-settings" type="button">기본값으로</button>
+        <button class="primary" id="save-settings" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="library" aria-labelledby="library-title">
+    <div class="dialog-head">
+      <h2 id="library-title"></h2>
+      <button type="button" class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <p id="library-description"></p>
+    <div class="library-body">
+      <form id="add-item">
+        <div id="file-options" hidden>
+          <h3>새 문서</h3>
+          <button type="button" id="choose-file" aria-label="문서 파일 열기" aria-describedby="file-formats">
+            <svg aria-hidden="true"><use href="#clip"/></svg>
+            <strong>파일 선택 또는 여기에 놓기</strong>
+            <small id="file-formats">TXT · MD (UTF-8) &nbsp; PDF · DOCX (최대 8MB)</small>
+          </button>
+          <input id="file" type="file" accept=".md,.txt,.pdf,.docx" hidden>
+          <div id="replace-file" hidden>
+            <p>파일을 열면 입력 중인 제목과 본문이 바뀝니다.</p>
+            <button id="keep-draft" class="secondary" type="button">취소</button>
+            <button id="replace-draft" class="primary" type="button">바꿔 열기</button>
+          </div>
+          <div id="import-progress" hidden>
+            <div><p id="import-stage" role="status"></p><progress aria-label="문서 불러오기"></progress></div>
+            <button class="secondary" type="button" id="cancel-import">취소</button>
+          </div>
+          <p id="import-preview" role="status" hidden></p>
+          <input id="doc-name" type="text" aria-label="문서 제목" placeholder="문서 제목" maxlength="255">
+        </div>
+        <label id="memory-label" for="content" hidden>새 기억</label>
+        <textarea rows="3" id="content" required></textarea>
+        <div class="form-actions"><span id="item-limit"></span><button class="primary" id="save" type="submit">저장</button></div>
+        <div id="library-error" class="error" role="alert" hidden></div>
+      </form>
+      <div class="library-entries">
+        <div id="library-search" hidden>
+          <div><h3 id="library-entries-title">저장한 문서</h3><small id="library-count" role="status"></small></div>
+          <label><svg aria-hidden="true"><use href="#search"/></svg>
+            <input id="document-filter" type="search" placeholder="제목으로 찾기" aria-label="문서 제목 검색" maxlength="255" autocomplete="off">
+          </label>
+        </div>
+        <div id="items"></div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="edit-memory" aria-labelledby="edit-title">
+    <div class="dialog-head">
+      <h2 id="edit-title">기억 수정</h2>
+      <button type="button" class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <form id="edit-form">
+      <textarea id="edit-content" aria-label="기억 내용 수정" rows="4" maxlength="300" required></textarea>
+      <div id="edit-error" class="error" role="alert" hidden></div>
+      <div class="form-actions">
+        <span id="edit-count"></span>
+        <button id="save-edit" class="primary" type="submit">수정 저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="info" aria-labelledby="info-title">
+    <div class="dialog-head"><h2 id="info-title">로컬 모델</h2><button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button></div>
+    <dl id="specs"></dl>
+    <p id="model-detail" role="status"></p>
+    <section id="runtime-panel" aria-labelledby="runtime-title" hidden>
+      <div class="runtime-heading">
+        <h3 id="runtime-title">실행 장치 선택</h3>
+        <span id="runtime-state" role="status"></span>
+      </div>
+      <div class="runtime-modes" role="group" aria-labelledby="runtime-title" aria-describedby="runtime-hint">
+        <button type="button" id="runtime-auto" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#check"/></svg>자동 배분</button>
+        <button type="button" id="runtime-cpu" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#check"/></svg>CPU 전용</button>
+      </div>
+      <p id="runtime-hint">GPU가 바쁘면 CPU 전용을 선택하세요. 장치를 바꾸면 모델을 메모리에서 내리고 다음 요청부터 새 장치를 사용해요. 서버를 다시 시작할 때까지 모든 탭에 적용돼요.</p>
+      <div class="runtime-memory">
+        <button type="button" class="secondary" id="runtime-warm" aria-describedby="runtime-memory-hint" hidden disabled>미리 불러오기</button>
+        <button type="button" class="secondary" id="runtime-cancel" hidden>취소</button>
+        <button type="button" class="secondary" id="runtime-unload" aria-describedby="runtime-memory-hint" disabled>메모리 비우기</button>
+        <p id="runtime-memory-hint"></p>
+      </div>
+    </section>
+    <div class="error" id="runtime-error" role="alert" hidden></div>
+    <div class="runtime-footer">
+      <span id="runtime-message" role="status"></span>
+      <button type="button" id="refresh"><svg aria-hidden="true"><use href="#retry"/></svg>상태 다시 확인</button>
+    </div>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title"></h2><p id="confirm-text"></p>
+    <form method="dialog" class="form-actions"><button class="secondary" value="cancel" autofocus>취소</button><button class="primary danger" value="delete">삭제</button></form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
