@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -47,6 +47,16 @@ class Question(DocumentQuery):
     use_docs: bool = True
     mode: Literal["fast", "deep", "auto"] = "fast"
     remote: Remote | None = None
+    context_revision: int | None = Field(default=None, ge=0, strict=True)
+    history_count: int | None = Field(default=None, ge=0, strict=True)
+
+
+class ContextUpdate(Input):
+    project_id: Identifier | None
+    count: int = Field(ge=0, strict=True)
+    revision: int = Field(ge=0, strict=True)
+    automatic: StrictBool
+    pins: list[Annotated[int, Field(ge=0, strict=True)]] = Field(max_length=3)
 
 
 class RuntimeAction(Input):
@@ -131,7 +141,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             if planner is not engine:
                 await planner.close()
 
-    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.8.0")
+    app = FastAPI(lifespan=lifespan, openapi_url=None, version="1.9.0")
     providers = Providers(provider_keys)
     app.include_router(providers.router(engine))
     app.include_router(comparison_router(store, engine, providers, generating))
@@ -235,6 +245,12 @@ def create_app(store=None, engine=None, *, provider_keys=None):
     def fork_chat(chat_id: str, item: ChatFork):
         return store.fork_chat(chat_id, **item.model_dump(exclude_unset=True))
 
+    @app.put("/api/chats/{chat_id}/context")
+    async def update_context(chat_id: Identifier, item: ContextUpdate):
+        if generating.locked():
+            raise HTTPException(409, "답변이 끝난 뒤 이 대화의 설정을 바꿔 주세요.")
+        return store.update_context(chat_id, **item.model_dump())
+
     @app.get("/api/chats/{chat_id}/external-context")
     def external_context(chat_id: Identifier):
         history = store.chat(chat_id)["messages"]
@@ -284,6 +300,7 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             raise HTTPException(422, "선택 문서로 답하려면 로컬 모델과 문서 참조를 사용하세요.")
         item.check_documents(store, project)
         history = current["messages"] if current else []
+        context = current.get("context", {}) if current else {}
         remote = item.remote
         selected = engine
         calculation = None
@@ -296,6 +313,10 @@ def create_app(store=None, engine=None, *, provider_keys=None):
         else:
             if item.document_ids:
                 history = []
+                context = {}
+            elif ((item.context_revision is not None and item.context_revision != context.get("revision", 0))
+                  or (item.history_count is not None and item.history_count != len(history))):
+                raise HTTPException(409, "다른 탭에서 대화나 고정 설정이 바뀌었어요. 대화를 다시 열어 주세요.")
             mode = item.mode
             if mode == "auto":
                 if not project and not item.document_ids:
@@ -322,17 +343,17 @@ def create_app(store=None, engine=None, *, provider_keys=None):
             await selected.ensure()
             memories = select_memories(item.message, store.memories()) if settings["use_memories"] else []
             return await prepare_context(selected, item.message, history, memories, matches, settings,
-                                         focused=bool(item.document_ids), deep=mode == "deep")
+                                         focused=bool(item.document_ids), deep=mode == "deep", context=context)
 
         async def reply():
-            chat_id, sources, output, recalled = None, [], [], []
+            chat_id, sources, output, recalled, earlier = None, [], [], [], []
             try:
                 if remote:
                     stream = stream_cloud(remote.provider, remote.model, key, outgoing)
                 elif calculation:
                     stream = calculated_reply(calculation)
                 else:
-                    messages, sources, recalled = await local_input()
+                    messages, sources, recalled, earlier = await local_input()
                     stream = selected.stream(messages)
                 async with aclosing(stream):
                     # Authentication errors must leave the prompt editable and
@@ -361,6 +382,8 @@ def create_app(store=None, engine=None, *, provider_keys=None):
                 details = {} if remote or calculation else learn(store, item.message, settings["memory_mode"])
                 if recalled:
                     details["recalled"] = recalled
+                if earlier:
+                    details["earlier"] = earlier
                 yield event("done", **details)
             except Exception as error:
                 LOG.warning("응답 실패 (%s)", type(error).__name__)

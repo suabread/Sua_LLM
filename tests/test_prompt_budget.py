@@ -2,7 +2,7 @@
 
 import unittest
 
-from local_ai.assistant import automatic_mode, prepare
+from local_ai.assistant import automatic_mode, prepare, prepare_context
 from local_ai.engine import ModelError
 
 
@@ -75,6 +75,34 @@ class PromptBudgetTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ModelError):
             await prepare(engine, self.question, self.history, self.memories, self.docs)
         self.assertLessEqual(engine.calls, 6)
+
+    async def test_short_pinned_pair_can_fit_when_standalone_quote_would_overflow(self):
+        history = [dict(role=role, content=content)
+                   for q in ("앞선 대화" * 500, "소나무 정원은 15명.", "짧은 내용")
+                   for role, content in (("user", q), ("assistant", "네"))]
+        expected, _ = await prepare(CountingEngine(), self.question, history[2:], [], [])
+        budget = CountingEngine.size(expected)
+        result = await prepare_context(CountingEngine(budget), self.question, history, [], [],
+                                       context={"pins": [2]})
+        self.assertEqual(result, (expected, [], [], []))
+        with self.assertRaisesRegex(ModelError, "고정"):
+            await prepare_context(CountingEngine(budget - 1), self.question, history, [], [],
+                                  context={"pins": [2]})
+
+    async def test_budget_keeps_mandatory_pin_before_automatic_matches(self):
+        history = [dict(role=role, content=content)
+                   for q in ["늘 존댓말로 써 줘.", "소나무 회의 장소는 별관이야."] + ["인사"] * 10
+                   for role, content in (("user", q), ("assistant", "네"))]
+        question = "소나무 회의 장소는?"
+        full = await prepare_context(CountingEngine(), question, history, [], [], context={"pins": [0]})
+        self.assertEqual([item["index"] for item in full[3]], [0, 2])
+        pinned = await prepare_context(CountingEngine(), question, history, [], [],
+                                       context={"pins": [0], "automatic": False})
+        budget = CountingEngine.size([pinned[0][0], pinned[0][-1]])
+        result = await prepare_context(CountingEngine(budget), question, history, [], [], context={"pins": [0]})
+        self.assertEqual(result[3], [dict(index=0, excerpt=history[0]["content"], pinned=True)])
+        self.assertEqual(len(result[0]), 2)
+        self.assertNotIn("별관", result[0][0]["content"])
 
     async def test_follow_up_keeps_complete_pairs_without_old_source_metadata(self):
         history = [

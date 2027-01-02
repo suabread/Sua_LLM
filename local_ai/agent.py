@@ -11,7 +11,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .assistant import safe_text
-from .projects import ChatTarget
+from .projects import ChatTarget, Identifier
+from .task_templates import SaveTemplate, TaskTemplates, TemplateScope
 from .tools import TOOLS, Toolbox
 
 
@@ -21,6 +22,7 @@ MAX_STEPS = 6
 class RequestPlan(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     message: str = Field(min_length=1, max_length=1500)
+    project_id: Identifier | None = None
 
 
 class Execute(ChatTarget):
@@ -44,9 +46,11 @@ class Revision(BaseModel):
 class Plan:
     expires: float
     steps: list[dict]
-    # After a failure the remaining steps need a fresh preview before execution.
+    # A draft loaded from storage or a failure needs a new preview.
     message: str | None
-    target: tuple[str, str | None] | None
+    # Bind the project on preview, and the exact chat as well when resuming.
+    # Older clients without an explicit project_id can still choose it at execution.
+    target: tuple[str | None, str | None] | None
 
 
 SCHEMA = {
@@ -70,6 +74,9 @@ async def plan_with_model(engine, message):
 argument에는 파일명, 도형명, 앱 이름, 검색어 중 하나만 넣으세요. 인자가 없으면 빈 문자열입니다.
 write에서만 content에 본문을 넣습니다. 검색어에 개인 정보나 파일 내용을 추가하지 마세요.
 검색 결과를 보관함에 저장하라는 경우 collect만 사용하세요. 파일 목록은 files, 서버 상태는 comfy입니다.
+같은 파일에 요청한 각 동작을 하나씩 별도 단계로 만들고 파일명을 반복하세요. 읽기나 등록만 요청하면 write를 추가하지 마세요.
+‘파일명에 본문이라고 쓰고 읽은 뒤 등록’은 write, read, index 순서입니다. 인용된 본문은 글자 그대로 복사하세요.
+예를 들어 ‘예시.txt에 출발은 아침이라고 쓰고 읽어 줘’의 write content는 "출발은 아침"입니다. 마침표와 존댓말을 붙이지 마세요.
 """ + definitions
     await engine.ensure()
     response = await engine.client.post("/v1/chat/completions", json={
@@ -102,6 +109,7 @@ def commands(message):
 def agent_router(store, engine, busy):
     router = APIRouter(prefix="/api")
     box = Toolbox(store)
+    templates = TaskTemplates(store, MAX_STEPS)
     pending = {}
     router.get("/tools")(box.describe)
 
@@ -135,6 +143,8 @@ def agent_router(store, engine, busy):
 
     @router.post("/plan")
     async def plan(item: RequestPlan):
+        if item.project_id:
+            store.project(item.project_id)
         if item.message.startswith("/"):
             proposed = commands(item.message)
         else:
@@ -154,13 +164,38 @@ def agent_router(store, engine, busy):
                     or not all(isinstance(v, str) for v in step.values())):
                 raise ValueError("작업 내용을 다시 확인해 주세요.")
             steps.append(box.validate(**step))
-        return issue(steps, item.message)
+        target = (None, item.project_id) if "project_id" in item.model_fields_set else None
+        return issue(steps, item.message, target)
+
+    @router.get("/task-templates")
+    def list_templates(project_id: Identifier | None = None):
+        return templates.list(project_id)
+
+    @router.post("/task-templates")
+    async def save_template(item: SaveTemplate):
+        original = lookup(item.plan_id)
+        if original.message is None:
+            raise HTTPException(409, "새 계획을 확인한 뒤 양식을 저장해 주세요.")
+        if item.project_id != (original.target[1] if original.target else None):
+            raise HTTPException(409, "계획을 만든 프로젝트에서만 저장할 수 있어요.")
+        return templates.save(item.project_id, item.name, original.steps)
+
+    @router.post("/task-templates/{template_id}/load")
+    async def load_template(template_id: Identifier, item: TemplateScope):
+        steps = templates.load(item.project_id, template_id)
+        return issue(steps, None, (None, item.project_id))
+
+    @router.delete("/task-templates/{template_id}")
+    def delete_template(template_id: Identifier, project_id: Identifier | None = None):
+        templates.delete(project_id, template_id)
 
     @router.post("/plan/revise")
     async def revise(item: Revision):
         # Never parse a file or tool result as another command. Edits refer to
         # original indices and cannot introduce another tool or duplicate a step.
         original = lookup(item.id)
+        if original.target and original.target[1]:
+            store.project(original.target[1])
         seen, steps = set(), []
         for edit in item.edits:
             if edit.index >= len(original.steps) or edit.index in seen:
@@ -177,7 +212,7 @@ def agent_router(store, engine, busy):
             if tool == "workflow" and step != old:
                 raise ValueError("등록된 워크플로가 변경됐어요. 작업을 새로 요청해 주세요.")
             steps.append(step)
-        message = "수정한 계획" if not original.target else "남은 작업"
+        message = "남은 작업" if original.target and original.target[0] else "수정한 계획"
         for i, step in enumerate(steps, 1):
             message += f"\n{i}. {step['title']} {step['argument']}".rstrip()
         return issue(steps, message, original.target, replacing=item.id)
@@ -187,12 +222,15 @@ def agent_router(store, engine, busy):
         if busy.locked():
             raise HTTPException(409, "다른 작업을 마친 뒤 시도해 주세요.")
         async with busy:
-            current, _ = item.resolve(store)
+            current, project = item.resolve(store)
             plan = lookup(item.id)
             if plan.message is None:
-                raise HTTPException(409, "남은 단계의 새 계획을 먼저 확인해 주세요.")
-            if plan.target and (not current or plan.target != (current["id"], current.get("project_id"))):
-                raise HTTPException(409, "남은 작업은 처음 실행한 대화와 프로젝트에서만 이어갈 수 있어요.")
+                raise HTTPException(409, "새 계획을 먼저 확인해 주세요.")
+            if plan.target:
+                chat_id, project_id = plan.target
+                if (project_id != (project["id"] if project else None)
+                        or chat_id and (not current or current["id"] != chat_id)):
+                    raise HTTPException(409, "작업을 확인한 프로젝트와 대화에서 다시 시도해 주세요.")
             del pending[item.id]
             message, steps = plan.message, plan.steps
             chat = current or store.create_chat("작업 · " + message[:38], item.project_id)

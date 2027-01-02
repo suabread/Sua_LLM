@@ -190,7 +190,7 @@ const projects = (() => {
   $("delete-project").onclick = () => {
     const dialog = $("remove-project");
     $("remove-description").textContent = "‘" + editing.name +
-      "’의 지침과 문서 연결을 삭제합니다. 대화는 일반 대화로 돌아가고 원본 문서는 보관함에 남아요.";
+      "’의 지침, 저장한 작업 양식과 문서 연결을 삭제합니다. 대화는 일반 대화로 돌아가고 원본 문서는 보관함에 남아요.";
     dialog.returnValue = "";
     dialog.onclose = () => { if (dialog.returnValue === "delete") save(true); };
     dialog.showModal();

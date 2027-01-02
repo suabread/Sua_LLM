@@ -4,6 +4,7 @@ from decimal import Decimal
 import re
 
 from .arithmetic import evaluate
+from .quantities import quantity_reply
 
 
 _NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
@@ -25,14 +26,18 @@ def _request(text):
     return _END.sub("", text).strip(), bool(only)
 
 
-def _original_amount(history, action):
-    # Only follow consecutive successful calculator turns of the same type.
-    # A changed percentage replaces the rate on the original price, never the last total.
+def _previous_questions(history):
+    """Only use consecutive successful calculator turns, never generated text."""
     for end in range(len(history), max(1, len(history) - 20), -2):
         question, answer = history[end - 2:end]
         if question["role"] != "user" or answer.get("model_tag") != "local:calc":
             break
-        prev, _ = _request(question["content"])
+        yield _request(question["content"])[0]
+
+
+def _original_amount(history, action):
+    # A changed percentage replaces the rate on the original price, never the last total.
+    for prev in _previous_questions(history):
         if change := _CHANGE.fullmatch(prev):
             return (change[1], change[2]) if change[4] == action else None
         replace = _REPLACE.fullmatch(prev)
@@ -72,6 +77,8 @@ def calculate(question, history):
             return None
         expression, unit = percent
     else:
+        if reply := quantity_reply(text, only, _previous_questions(history)):
+            return reply
         expression, unit = text, None
     result = evaluate(expression)
     if result is None or only:

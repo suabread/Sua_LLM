@@ -15,6 +15,22 @@
 #edit-guidance,#task-progress {word-break:keep-all}
 #task-results .result-target {display:block; font-size:13px; color:var(--muted); margin-bottom:5px}
 #task-results .result-body {max-height:24vh; overflow:auto}
+.template-heading,.template-row,.template-save-row {display:flex; align-items:center; gap:8px}
+.template-heading {justify-content:space-between; margin-bottom:6px; font-size:14px; font-weight:600}
+#open-templates {padding:6px 9px; font-size:13px; color:var(--accent); background:var(--tint); gap:5px}
+#open-templates svg {width:16px; height:16px}
+#task-templates,#template-save,#template-saved {overflow-wrap:anywhere}
+#template-count,.open-template span,#agent .template-hint {color:var(--muted); font-size:13px; font-weight:450}
+#template-count,.open-template span,.template-save-row button {flex:none}
+#template-list {max-height:40vh; overflow:auto; margin-bottom:12px; padding:3px}
+.template-row {flex-wrap:wrap; border:1px solid var(--line); border-radius:12px; padding:5px 9px}
+.template-row + .template-row {margin-top:7px}
+.template-row > strong {flex:1 0 100%; font-size:14px}
+.open-template {flex:1; justify-content:space-between; gap:7px; min-width:0; padding:8px; text-align:left}
+.open-template strong {font-weight:550; font-size:14px}
+#template-save,#template-saved {border-radius:12px; padding:12px 14px; background:var(--paper); font-size:14px}
+#template-warning {margin:6px 0 10px; font-size:13px}
+#template-name {min-width:0; font-size:16px; padding:9px}
 @media (max-width:420px) {
   #agent .form-actions button {font-size:14px; padding:9px 11px}
   #task-editor .task-block {padding:10px}

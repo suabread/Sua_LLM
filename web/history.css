@@ -1,0 +1,47 @@
+.welcome #open-context {display:none}
+#open-context {position:relative}
+#open-context span {position:absolute; top:-2px; right:-4px; border-radius:10px; min-width:16px;
+  background:var(--accent); color:var(--surface); font-size:11px; line-height:16px; font-weight:700}
+.question-pin[aria-pressed="true"] {color:var(--accent); background:var(--tint)}
+.user:has(.question-pin[aria-pressed="true"]) .question-actions {opacity:1}
+.generating .question-pin {display:none}
+.turn.context-target {outline:2px solid var(--accent); outline-offset:4px; border-radius:14px}
+
+#chat-context {width:min(620px,calc(100% - 24px)); max-height:90dvh; color:var(--ink); background:var(--raised)}
+#chat-context[open] {display:flex; flex-direction:column; gap:14px}
+#chat-context > :not(#context-results) {flex:none}
+.context-search {position:relative; display:block}
+.context-search svg {position:absolute; top:50%; left:14px; transform:translateY(-50%); color:var(--muted); width:18px}
+#context-filter {padding-left:42px; color:var(--ink); background:var(--surface); border-color:var(--line)}
+.context-settings {border-radius:14px; background:var(--paper); padding:12px 14px}
+.context-settings label {display:flex; align-items:center; gap:9px; font-size:14px; font-weight:650; cursor:pointer}
+#context-auto {margin:0; width:17px; height:17px; accent-color:var(--accent)}
+.context-settings p,#chat-context .context-hint {font-size:13px; margin:5px 0 0; word-break:keep-all}
+.context-settings p+p {margin-top:0}
+.context-filters {display:flex; gap:4px; align-items:center; font-size:14px}
+.context-filters button {padding:6px 13px; color:var(--muted); border-radius:18px}
+.context-filters button[aria-pressed="true"] {color:var(--accent); background:var(--tint); font-weight:650}
+#context-count {margin-left:auto; font-size:13px; color:var(--muted)}
+#context-results {overflow:auto; overscroll-behavior:contain; min-height:120px}
+.context-row {display:flex; align-items:center; gap:8px; padding-right:5px; border-top:1px solid var(--line)}
+.context-row:first-child {border-top:0}
+.context-link {display:grid; gap:4px; text-align:left; width:100%; min-width:0; padding:11px 9px;
+  font-size:14px; font-weight:470; line-height:1.55; justify-content:stretch; overflow-wrap:anywhere}
+.context-link:focus-visible {outline-offset:-3px}
+.context-link small {font-size:12px; color:var(--muted); font-weight:550}
+.context-link span {white-space:pre-wrap; min-width:0}
+.context-link mark {background:#ffbf394f; color:inherit}
+#context-results > .secondary {width:100%; background:var(--surface); border-color:var(--line)}
+.earlier .context-link {margin-top:5px; background:var(--paper)}
+.earlier .context-link span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden}
+@media (max-width:520px) {
+  #chat-context[open] {gap:10px; padding:16px; max-height:94dvh}
+  .context-settings {padding:10px}
+  #context-filter {font-size:16px}
+  #chat-context .context-hint {margin-top:0}
+}
+@media (max-height:540px) {
+  #chat-context[open] {display:block}
+  #chat-context > *+* {margin-top:10px}
+  #context-results {max-height:60dvh; overscroll-behavior:auto}
+}

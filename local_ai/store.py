@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS chats (
     pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
     project_id TEXT REFERENCES projects(id) ON DELETE SET NULL
 );
+CREATE TABLE IF NOT EXISTS chat_context (
+    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+    automatic INTEGER NOT NULL, pins TEXT NOT NULL, revision INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
     chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -132,6 +136,20 @@ def _chat_row(db, chat_id, expected_project_id=...):
     if expected_project_id is not ... and row["project_id"] != expected_project_id:
         raise ProjectConflict("대화의 프로젝트가 바뀌었습니다. 대화를 다시 열어 주세요.")
     return row
+
+
+def _context(db, chat_id):
+    row = db.execute("SELECT automatic,pins,revision FROM chat_context WHERE chat_id=?", (chat_id,)).fetchone()
+    if not row:
+        return dict(automatic=True, pins=[], revision=0)
+    return dict(automatic=bool(row["automatic"]), pins=json.loads(row["pins"]), revision=row["revision"])
+
+
+def _set_context(db, chat_id, automatic, pins, revision):
+    db.execute("""
+        INSERT INTO chat_context(chat_id,automatic,pins,revision) VALUES (?,?,?,?)
+        ON CONFLICT(chat_id) DO UPDATE SET automatic=excluded.automatic,pins=excluded.pins,revision=excluded.revision
+    """, (chat_id, automatic, json.dumps(sorted(pins)), revision))
 
 
 def _insert_chat(db, title, project_id):
@@ -404,6 +422,10 @@ class Store:
             while (label := f"분기 {number} · {title}"[:120].rstrip()) in used:
                 number += 1
             branch = _insert_chat(db, label, original["project_id"])
+            context = _context(db, chat_id)
+            pins = [i for i in context["pins"] if i + 1 < count]
+            if pins or not context["automatic"]:
+                _set_context(db, branch, context["automatic"], pins, 1)
             rows = db.execute("SELECT id, role FROM messages WHERE chat_id=? ORDER BY id LIMIT ?",
                               (chat_id, count))
             for index, row in enumerate(rows):
@@ -436,7 +458,35 @@ class Store:
                 if row["doc_id"]:
                     message["sources"].append(dict(id=row["doc_id"], name=row["name"],
                                                    excerpt=row["excerpt"], ordinal=row["ordinal"]))
-            return dict(_metadata(chat), messages=list(messages.values()))
+            result = dict(_metadata(chat), messages=list(messages.values()))
+            context = _context(db, chat_id)
+            if context["revision"]:
+                result["context"] = context
+            return result
+
+    def update_context(self, chat_id, *, project_id, revision, count, automatic, pins):
+        """Message positions are stable within an append-only chat. Never copy user text."""
+        from .history import completed_pair
+
+        if len(pins) > 3 or any(type(i) is not int or not 0 <= i < count - 1 for i in pins):
+            raise ValueError("완료된 질문을 최대 3개까지 선택하세요.")
+        if len(set(pins)) != len(pins):
+            raise ValueError("같은 질문을 두 번 고정할 수 없어요.")
+        with self._db(write=True) as db:
+            _chat_row(db, chat_id, project_id)
+            current = _context(db, chat_id)
+            n = db.execute("SELECT count(*) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()[0]
+            if current["revision"] != revision or n != count:
+                raise ProjectConflict("대화나 고정 설정이 바뀌었어요. 대화를 다시 열어 주세요.")
+            for index in pins:
+                pair = db.execute("""
+                    SELECT role,content,model_tag FROM messages WHERE chat_id=? ORDER BY id LIMIT 2 OFFSET ?
+                """, (chat_id, index)).fetchall()
+                if not completed_pair(dict(pair[0]), dict(pair[1])) or len(pair[0]["content"]) > 1000:
+                    raise ValueError("로컬 대화에서 답변이 끝난 1,000자 이내 질문만 고정할 수 있어요.")
+            if automatic != current["automatic"] or sorted(pins) != current["pins"]:
+                _set_context(db, chat_id, automatic, pins, revision + 1)
+            return _context(db, chat_id)
 
     def delete_chat(self, chat_id):
         self._delete("chats", chat_id)

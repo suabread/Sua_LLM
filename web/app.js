@@ -228,10 +228,11 @@ function makeReply(tag) {
       waiting.remove();
       answer.append(text);
     },
-    finish(text, sources = [], memory, pair, recalled) {
+    finish(text, sources = [], memory, pair, recalled, earlier) {
       answer.classList.remove("pending");
       renderMarkdown(answer, text);
       if (sources?.length) evidence.references(reply, answer, sources);
+      if (earlier?.length) chatContext.references(reply, earlier);
       if (recalled?.length) showRecalled(reply, recalled);
       if (text) {
         const actions = el("div", "reply-actions");
@@ -244,7 +245,10 @@ function makeReply(tag) {
             markdown ? "markdown" : "code", markdown ? pair?.question : language), header.lastElementChild);
         }
         features.addActions(actions, text, pair);
-        if (pair) addBranchActions(actions, pair);
+        if (pair) {
+          addBranchActions(actions, pair);
+          chatContext.decorate(pair, text, turn.dataset.modelTag);
+        }
         reply.append(actions);
       }
       if (memory) showMemoryCard(reply, memory);
@@ -301,6 +305,7 @@ function startChat(projectId) {
   switchDraft(null, projectId);
   projects.activate(projectId);
   state.current = null;
+  chatContext.reset();
   $("messages").replaceChildren();
   $("workspace").classList.add("welcome");
   $("chat-title").textContent = "새 대화";
@@ -322,6 +327,7 @@ function showTranscript(chat, keepSelection = false) {
   if (!keepSelection && state.current !== chat.id) evidence.reset();
   features.stopSpeech();
   switchDraft(chat.id);
+  chatContext.reset(chat.context);
   $("messages").replaceChildren();
   for (const [index, m] of chat.messages.entries()) {
     if (m.role === "user") userMessage(m.content);
@@ -424,8 +430,12 @@ async function submit(event) {
   const data = {chat_id:state.current, project_id:state.projectId, message, ...selection,
     ...evidence.payload(selection.remote)};
   const originalTitle = $("chat-title").textContent;
-  let text = "", sources = [], started = false, complete = false, memory, recalled;
+  let text = "", sources = [], started = false, complete = false, memory, recalled, earlier;
   const before = $("messages").childElementCount;
+  if (state.current && !data.remote && !data.document_ids) {
+    data.history_count = before;
+    data.context_revision = chatContext.revision();
+  }
   input.value = "";
   notice();
   setRequest(controller);
@@ -468,6 +478,7 @@ async function submit(event) {
         complete = true;
         memory = event.memory;
         recalled = event.recalled;
+        earlier = event.earlier;
       }
     }
     if (!complete) throw new Error("응답 연결이 종료됐어요.");
@@ -490,7 +501,7 @@ async function submit(event) {
     const following = atBottom();
     if (started) {
       const pair = {chat_id:state.current, index:before + 1, question:message};
-      reply.finish(text, sources, memory, pair, recalled);
+      reply.finish(text, sources, memory, pair, recalled, earlier);
     }
     setRequest(null);
     if (following) jump();

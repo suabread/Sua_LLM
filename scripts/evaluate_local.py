@@ -48,7 +48,7 @@ async def evaluate():
             route = automatic_mode(follow_up, history)
             print(f"{i} / {len(CASES)}  expected={expected}  auto={route}", flush=True)
             for mode in ("fast", "deep"):
-                messages, _, _ = await prepare_context(
+                messages, _, _, _ = await prepare_context(
                     engine.for_mode(mode), follow_up, history, [], [], deep=mode == "deep")
                 start = perf_counter()
                 # Use the same seed, temperature and token cap in both modes.

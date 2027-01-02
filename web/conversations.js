@@ -61,13 +61,19 @@ function matchLabel(tag, cls, text) {
 function revealMatch(chat, term) {
   const query = term.toLowerCase();
   const index = chat.messages.findIndex(m => m.content.toLowerCase().includes(query));
+  revealTurn(index, term);
+}
+
+function revealTurn(index, term) {
+  const query = term.toLowerCase();
   const turn = $("messages").children[index];
   if (!turn) return;
   // Highlight text nodes without rewriting code, lists or copy buttons.
   const content = turn.querySelector(".answer, .question-text");
   const nodes = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
   let first;
-  if (CSS.highlights) {
+  CSS.highlights?.delete("sua-search");
+  if (term && CSS.highlights) {
     const highlights = new Highlight();
     while (nodes.nextNode()) {
       const node = nodes.currentNode;
@@ -204,6 +210,7 @@ let anchor;
 function chatOptions(chat, button) {
   if (!chat || busy()) return;
   anchor = button;
+  $("search-in-chat").hidden = chat.id !== state.current;
   button.setAttribute("aria-expanded", "true");
   menu.querySelector("#pin-chat span").textContent = chat.pinned ? "고정 해제" : "상단 고정";
   menu.querySelector("#archive-chat span").textContent = chat.archived ? "최근 대화로 복원" : "대화 보관";
@@ -214,6 +221,7 @@ function chatOptions(chat, button) {
       toast(chat.pinned ? "고정을 해제했어요." : "최근 대화 상단에 고정했어요.");
     },
     "rename-chat": () => renameChat(chat),
+    "search-in-chat": () => chatContext.open(),
     "move-chat": () => projects.move(chat),
     "export-chat": () => downloadChat(chat.id),
     "archive-chat": async () => {

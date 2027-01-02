@@ -27,14 +27,14 @@ CASES = (
 )
 
 
-def evaluate():
+def evaluate(cases=CASES):
     engine = Engine(Path(__file__).resolve().parents[1] / "runtime")
     with TemporaryDirectory() as tmp:
         app = create_app(Store(Path(tmp) / "example.sqlite3"), engine, provider_keys={})
         with TestClient(app, base_url="http://127.0.0.1") as client:
             print("Sua", app.version)
             numeric = exact = 0
-            for index, (question, expected) in enumerate(CASES, 1):
+            for index, (question, expected) in enumerate(cases, 1):
                 start = perf_counter()
                 response = client.post("/api/chat", json={
                     "mode": "auto", "message": question + " 숫자만 알려 줘.",
@@ -48,7 +48,7 @@ def evaluate():
                 numeric += last == expected
                 exact += answer == expected
                 print(index, events[0]["model_tag"], last, expected, f"{perf_counter()-start:.3f}s", flush=True)
-    print(f"Last number {numeric}/{len(CASES)}, exact answer {exact}/{len(CASES)}")
+    print(f"Last number {numeric}/{len(cases)}, exact answer {exact}/{len(cases)}")
 
 
 if __name__ == "__main__":

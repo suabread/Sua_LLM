@@ -5,7 +5,7 @@
 const features = (() => {
   const agent = $("agent");
   const editor = $("task-editor");
-  let plan, planning, remaining, executing = false;
+  let plan, planning, remaining, draft, projectId, executing = false;
   const aliases = {
     files:"/files", read:"/read memo.md", write:"/write memo.md | 저장할 내용",
     index:"/index memo.md", launch:"/launch 계산기", search:"/search 검색어",
@@ -13,7 +13,7 @@ const features = (() => {
     workflow:"/workflow name.json"
   };
   function taskPage(page, title) {
-    for (const section of ["task-request", "task-review", "task-revision", "task-output"]) {
+    for (const section of ["task-request", "task-templates", "task-review", "task-revision", "task-output"]) {
       $(section).hidden = page !== section;
     }
     $("agent-title").textContent = title;
@@ -24,9 +24,14 @@ const features = (() => {
   $("open-agent").onclick = async () => {
     if (busy()) return;
     stopSpeech();
+    projectId = state.projectId;
+    const scope = projectId ? "프로젝트 · " + $("project-indicator").querySelector("span").textContent : "일반 대화";
+    $("template-scope").textContent = scope;
+    $("template-warning").textContent = "양식은 ‘" + scope + "’에서만 보여요. 작업 폴더와 보관함은 모든 공간에서 공유해요. "
+      + "파일명과 작성할 본문을 이 PC에 저장하니 민감한 내용은 빼 주세요.";
     taskPage("task-request", "작업 요청");
     $("plan-task").textContent = "계획 확인";
-    $("plan-task").disabled = true;
+    $("open-templates").disabled = $("plan-task").disabled = true;
     $("task-message").value = "";
     $("task-workspace").textContent = "도구를 확인하고 있어요.";
     $("tool-list").replaceChildren();
@@ -44,7 +49,7 @@ const features = (() => {
       }
       $("tool-list").append(el("dt", "", "등록된 ComfyUI 워크플로"),
         el("dd", "", workflows.length ? workflows.join(" · ") : "등록된 워크플로가 없어요."));
-      $("plan-task").disabled = false;
+      $("open-templates").disabled = $("plan-task").disabled = false;
     } catch (error) {
       if (controller.signal.aborted) return;
       $("task-workspace").textContent = "";
@@ -58,7 +63,10 @@ const features = (() => {
   agent.oncancel = event => { if (executing) event.preventDefault(); };
   agent.onclose = () => {
     planning?.abort();
-    plan = remaining = null;
+    plan = remaining = draft = null;
+    $("task-templates").inert = $("task-review").inert = false;
+    $("template-list").replaceChildren();
+    $("template-name").value = $("template-saved").textContent = "";
     $("task-revision").onsubmit = $("view-task").onclick = null;
     editor.replaceChildren();
     $("task-message").value = "";
@@ -66,6 +74,85 @@ const features = (() => {
     $("task-results").replaceChildren();
   };
   $("cancel-task").onclick = () => agent.close();
+
+  // A template is an editable draft, never an executable plan.
+  function templateQuery() {
+    return projectId ? "?project_id=" + encodeURIComponent(projectId) : "";
+  }
+
+  async function templateAction(page, operation) {
+    if (page.inert || executing) return;
+    const controller = planning = new AbortController();
+    page.inert = true;
+    errorText("task-error");
+    try {
+      await operation(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (page === $("task-templates") && !$("template-list").childElementCount) $("template-count").textContent = "";
+      errorText("task-error", error.message);
+    } finally {
+      if (planning === controller) page.inert = false;
+    }
+  }
+
+  function showTemplates(items) {
+    const list = $("template-list");
+    list.replaceChildren();
+    $("template-count").textContent = items.length + " / 32개";
+    if (!items.length) list.append(el("div", "empty", "저장한 작업 양식이 없어요."));
+    for (const item of items) {
+      const path = "task-templates/" + item.id;
+      const row = el("div", "template-row");
+      const open = el("button", "open-template");
+      open.append(el("strong", "", item.name), el("span", "", item.step_count + "단계"));
+      open.onclick = () => templateAction($("task-templates"), async signal => {
+        const result = await request(path + "/load", "POST", {project_id:projectId}, signal);
+        if (signal.aborted) return;
+        draft = result;
+        editSteps();
+      });
+      const remove = iconButton("delete", item.name + " 양식 삭제", () => {
+        const cancel = el("button", "secondary", "취소"), confirm = el("button", "primary danger", "양식 삭제");
+        cancel.onclick = () => { row.replaceChildren(open, remove); open.focus(); };
+        confirm.onclick = () => templateAction($("task-templates"), async signal => {
+          await request(path + templateQuery(), "DELETE", undefined, signal);
+          if (!signal.aborted) showTemplates(items.filter(other => other.id !== item.id));
+        });
+        row.replaceChildren(el("strong", "", "‘" + item.name + "’ 양식을 삭제할까요?"), cancel, confirm);
+        cancel.focus();
+      });
+      row.append(open, remove);
+      list.append(row);
+    }
+  }
+
+  $("open-templates").onclick = () => {
+    taskPage("task-templates", "저장한 작업 양식");
+    $("template-list").replaceChildren();
+    $("template-count").textContent = "불러오는 중…";
+    templateAction($("task-templates"), async signal => {
+      const items = await request("task-templates" + templateQuery(), "GET", undefined, signal);
+      if (!signal.aborted) showTemplates(items);
+    });
+  };
+  $("close-templates").onclick = () => {
+    taskPage("task-request", "작업 요청");
+    $("task-message").focus();
+  };
+  $("save-template").onsubmit = event => {
+    event.preventDefault();
+    if (!plan) return;
+    const name = $("template-name").value.trim();
+    if (!name) return errorText("task-error", "양식 이름을 입력해 주세요.");
+    templateAction($("task-review"), async signal => {
+      await request("task-templates", "POST", {name, plan_id:plan.id, project_id:projectId}, signal);
+      if (signal.aborted) return;
+      $("template-save").hidden = true;
+      $("template-saved").textContent = "‘" + name + "’ 양식을 저장했어요. 아직 실행하지 않았어요.";
+      $("template-saved").hidden = false;
+    });
+  };
 
   function showPlan(result) {
     const list = $("task-steps"), warnings = new Set();
@@ -87,7 +174,11 @@ const features = (() => {
     warnings.add("승인한 순서대로 실행하고 실패하면 멈춰요. 계획은 5분 동안 유효해요.");
     $("task-notice").textContent = [...warnings].join(" ");
     plan = result;
-    remaining = null;
+    remaining = draft = null;
+    $("template-save").open = false;
+    $("template-save").hidden = !result.steps.every(s => ["files", "read", "write", "index"].includes(s.tool));
+    $("template-name").value = "";
+    $("template-saved").hidden = true;
     $("task-revision").onsubmit = null;
     editor.replaceChildren();
     taskPage("task-review", "실행 계획 확인");
@@ -97,6 +188,7 @@ const features = (() => {
   async function preview(path, payload, button) {
     const controller = planning = new AbortController();
     const label = button.textContent;
+    $("open-templates").disabled = true;
     button.disabled = editor.disabled = $("discard-edit").disabled = true;
     button.textContent = "계획 준비 중…";
     errorText("task-error");
@@ -109,6 +201,7 @@ const features = (() => {
       if (!controller.signal.aborted) errorText("task-error", error.message);
     } finally {
       if (controller === planning) {
+        $("open-templates").disabled = false;
         button.disabled = editor.disabled = $("discard-edit").disabled = false;
         button.textContent = label;
       }
@@ -120,13 +213,13 @@ const features = (() => {
     const message = $("task-message").value.trim();
     if ($("plan-task").disabled) return;
     if (!message) return errorText("task-error", "작업 내용을 입력해 주세요.");
-    preview("plan", {message}, $("plan-task"));
+    preview("plan", {message, project_id:projectId}, $("plan-task"));
   };
 
   // Keep the server index when moving a row. No free-form tool names, output
   // text or generated commands enter the revision request.
   function editSteps() {
-    const source = remaining || plan;
+    const source = draft || remaining || plan;
     if (!source || executing) return;
     editor.replaceChildren();
     const edits = source.steps.map((_, index) => ({index}));
@@ -173,10 +266,12 @@ const features = (() => {
       });
       editor.children[focus].focus();
     }
-    $("edit-guidance").textContent = remaining
+    $("edit-guidance").textContent = draft
+      ? "저장한 양식은 바뀌지 않아요. 작성할 파일이 이미 있다면 관련 단계의 파일명을 모두 바꾸세요."
+      : remaining
       ? "완료한 단계는 제외했어요. 실패한 단계가 일부 실행됐을 수 있어요. 결과를 확인한 후 다시 승인하세요."
       : "순서를 바꾸거나 단계를 제외하고, 대상과 내용을 수정하세요. 같은 파일을 쓰고 읽는다면 두 단계의 파일명을 맞춰 주세요.";
-    taskPage("task-revision", remaining ? "남은 단계 편집" : "단계 편집");
+    taskPage("task-revision", draft ? "작업 양식 편집" : remaining ? "남은 단계 편집" : "단계 편집");
     draw();
     agent.scrollTop = 0;
     $("task-revision").onsubmit = event => {
@@ -188,6 +283,12 @@ const features = (() => {
   $("discard-edit").onclick = () => {
     $("task-revision").onsubmit = null;
     editor.replaceChildren();
+    if (draft) {
+      draft = null;
+      taskPage("task-templates", "저장한 작업 양식");
+      $("close-templates").focus();
+      return;
+    }
     if (remaining) taskPage("task-output", "작업 결과");
     else taskPage("task-review", "실행 계획 확인");
     $(remaining ? "resume-task" : "edit-task").focus();

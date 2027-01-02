@@ -19,12 +19,14 @@
   <link rel="stylesheet" href="/assets/tasks.css">
   <link rel="stylesheet" href="/assets/library.css">
   <link rel="stylesheet" href="/assets/evidence.css">
+  <link rel="stylesheet" href="/assets/history.css">
   <script src="/assets/markdown.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/device.js" defer></script>
   <script src="/assets/library.js" defer></script>
   <script src="/assets/tools.js" defer></script>
   <script src="/assets/conversations.js" defer></script>
+  <script src="/assets/history.js" defer></script>
   <script src="/assets/notes.js" defer></script>
   <script src="/assets/projects.js" defer></script>
   <script src="/assets/models.js" defer></script>
@@ -136,6 +138,7 @@
       <button id="project-indicator" aria-label="프로젝트 전환" aria-haspopup="dialog" hidden><svg><use href="#project"/></svg><span></span></button>
       <h1 id="chat-title">새 대화</h1>
       <button id="current-options" class="icon small" title="대화 관리" aria-label="현재 대화 관리" aria-controls="chat-options" aria-expanded="false" hidden><svg><use href="#dots"/></svg></button>
+      <button id="open-context" class="icon small" title="이 대화에서 찾기" aria-label="이 대화에서 찾기" aria-haspopup="dialog"><svg><use href="#search"/></svg><span hidden></span></button>
       <button id="quick-new" class="icon" title="새 대화" aria-label="새 대화"><svg><use href="#new"/></svg></button>
       <button class="private" id="connection" title="로컬 모델 정보"><svg><use href="#lock"/></svg>로컬 AI</button>
       <button id="shortcuts" class="icon" title="키보드 단축키 (Ctrl + /)" aria-label="키보드 단축키"><svg><use href="#keyboard"/></svg></button>
@@ -183,6 +186,29 @@
     </div>
     <footer>수아는 실수할 수 있어요. 중요한 정보는 다시 확인해 주세요.</footer>
   </main>
+  <dialog id="chat-context" aria-labelledby="context-title">
+    <div class="dialog-head">
+      <h2 id="context-title">이 대화에서 찾기</h2>
+      <button class="icon dismiss" aria-label="닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <label class="context-search">
+      <svg aria-hidden="true"><use href="#search"/></svg>
+      <input id="context-filter" type="search" aria-label="이 대화의 질문과 답변 검색" placeholder="질문과 답변 검색" maxlength="120" autocomplete="off">
+    </label>
+    <section class="context-settings">
+      <label><input type="checkbox" id="context-auto">오래된 질문 자동 참조</label>
+      <p>최근 메시지 20개보다 앞선 내 질문에서 관련 내용을 최대 3개 더 찾습니다. 고정한 질문은 자동 참조를 꺼도 유지됩니다.</p>
+      <p>로컬 대화에만 적용합니다. 문서 직접 선택과 로컬 계산기에서는 제외됩니다.</p>
+    </section>
+    <div class="context-filters">
+      <button id="context-all" aria-pressed="true">전체</button>
+      <button id="context-pinned" aria-pressed="false">고정</button>
+      <span id="context-count" role="status"></span>
+    </div>
+    <div class="error" id="context-error" role="alert" hidden></div>
+    <div id="context-results"></div>
+    <p class="context-hint">항목을 누르면 원문으로 이동합니다. 1,000자 이내의 로컬 질문을 3개까지 고정할 수 있어요.</p>
+  </dialog>
   <dialog id="evidence" aria-labelledby="evidence-title">
     <div class="dialog-head">
       <h2 id="evidence-title">문서 참조</h2>
@@ -424,6 +450,7 @@
   </div>
   <div id="chat-options" class="popup" popover aria-label="대화 관리" role="group">
     <button id="pin-chat"><svg><use href="#pin"/></svg><span>상단 고정</span></button>
+    <button id="search-in-chat"><svg><use href="#search"/></svg>이 대화에서 찾기</button>
     <button id="rename-chat"><svg><use href="#pen"/></svg>제목 변경</button>
     <button id="move-chat"><svg><use href="#move"/></svg>대화 이동</button>
     <button id="export-chat"><svg><use href="#download"/></svg>Markdown 저장</button>
@@ -467,6 +494,10 @@
     </div>
     <div id="task-workspace"></div>
     <form id="task-request">
+      <div class="template-heading">
+        <label for="task-message">작업 내용</label>
+        <button type="button" id="open-templates" disabled><svg aria-hidden="true"><use href="#folder"/></svg>저장한 양식</button>
+      </div>
       <textarea id="task-message" aria-label="작업 요청 내용" placeholder="수아에게 맡길 작업을 입력하세요" maxlength="1500" rows="3" required></textarea>
       <div id="examples">
         <button type="button" data-task="작업 폴더에 있는 파일을 보여줘">파일 목록</button>
@@ -478,9 +509,30 @@
       <details><summary>사용할 수 있는 도구</summary><dl id="tool-list"></dl></details>
       <div class="form-actions"><span>최대 6단계 · 승인 후 실행</span><button id="plan-task" class="primary" type="submit">계획 확인</button></div>
     </form>
+    <section id="task-templates" hidden>
+      <div class="template-heading">
+        <strong id="template-scope"></strong>
+        <span id="template-count" role="status"></span>
+      </div>
+      <p>양식을 열어 파일명과 본문을 수정한 뒤 새 계획을 확인하세요. 승인 전에는 실행되지 않아요.</p>
+      <div id="template-list"></div>
+      <p class="template-hint">파일 목록·작성·읽기·등록만 포함된 계획을 검토할 때 양식으로 저장할 수 있어요.</p>
+      <button id="close-templates" class="secondary">작업 요청으로 돌아가기</button>
+    </section>
     <section id="task-review" hidden>
       <div id="task-steps"></div>
       <p id="task-notice"></p>
+      <details id="template-save" hidden>
+        <summary>작업 양식으로 저장</summary>
+        <form id="save-template">
+          <p id="template-warning"></p>
+          <div class="template-save-row">
+            <input id="template-name" aria-label="작업 양식 이름" maxlength="60" placeholder="양식 이름" autocomplete="off" required>
+            <button class="secondary" type="submit">양식 저장</button>
+          </div>
+        </form>
+      </details>
+      <div id="template-saved" role="status" hidden></div>
       <div class="form-actions">
         <button id="cancel-task" class="secondary">취소</button>
         <button id="edit-task" class="secondary">단계 편집</button>
